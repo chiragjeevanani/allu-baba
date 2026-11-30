@@ -2,110 +2,158 @@ import { z } from 'zod'
 import { db } from '../db/index.js'
 import { publicMediaUrl } from '../lib/media.js'
 import { api } from '../lib/route.js'
-import { filters, id, idParams, like, notFound, pageQuery, paginate, text, urlAllowed } from '../lib/util.js'
+import { byId, id, idParams, like, notFound, pageQuery, paginate, paginatePipeline, text, urlAllowed, where } from '../lib/util.js'
 
 const search = pageQuery.extend({ q: text(80, 0).optional() })
-const withImage = (column, key) => ({ [column]: media, ...row }) => ({ ...row, [key]: publicMediaUrl(media) })
-const mapPage = (page, fn) => ({ ...page, items: page.items.map(fn) })
+/** Matches the name or Telugu name, for search boxes. */
+const named = (q, field, teField) => { const m = like(q); return m ? { $or: [{ [field]: m }, { [teField]: m }] } : {} }
 
 // ── Catalogue ──
 const c = api('catalogue')
 export const catalogueRouter = c.router
-const toCelebrity = withImage('photo_media_id', 'photo_url')
-const toMovie = withImage('poster_media_id', 'poster_url')
+const toCelebrity = (x, following) => ({ id: x.id, name: x.name, name_te: x.name_te, profession: x.profession, following, photo_url: publicMediaUrl(x.photo_media_id) })
+const toMovie = (m, extra = {}) => ({
+  id: m.id, title: m.title, title_te: m.title_te, language: m.language, release_date: m.release_date ?? null, release_status: m.release_status,
+  ...extra, poster_url: publicMediaUrl(m.poster_media_id),
+})
+/** Which of these the viewer follows. */
+async function followed(viewerId, type, ids) {
+  if (!viewerId) return new Set()
+  return new Set(await db.distinct('user_favourites', `${type}_id`, { user_id: viewerId, [`${type}_id`]: { $in: ids } }))
+}
 
-c.get('/languages', { summary: 'Content languages. ui_enabled marks the ones the apps are translated into.' }, async () => ({ items: await db.many('SELECT * FROM languages ORDER BY sort_order') }))
-c.get('/genres', { summary: 'Genres' }, async () => ({ items: await db.many('SELECT * FROM genres ORDER BY name') }))
+c.get('/languages', { summary: 'Content languages. ui_enabled marks the ones the apps are translated into.' }, async () => ({
+  items: (await db.find('languages', {}, { sort: { sort_order: 1 } })).map(({ id: _id, created_at: _c, ...l }) => l),
+}))
+c.get('/genres', { summary: 'Genres' }, async () => ({
+  items: (await db.find('genres', {}, { sort: { name: 1 } })).map((g) => ({ id: g.id, name: g.name, name_te: g.name_te })),
+}))
 
 c.get('/celebrities', {
   summary: 'Search actors, actresses and directors. fan_club=true lists only stars with an official fan club, for signing up.', paginated: true,
   query: search.extend({ profession: z.enum(['actor', 'actress', 'director', 'other']).optional(), fan_club: z.enum(['true']).optional() }),
 }, async ({ user, query }) => {
-  const f = filters([user?.id ?? null]).raw('c.is_active').add('(c.name ILIKE ? OR c.name_te ILIKE ?)', like(query.q)).add('c.profession = ?', query.profession)
-  if (query.fan_club) f.raw("EXISTS (SELECT 1 FROM fan_clubs x WHERE x.celebrity_id = c.id AND x.is_official AND x.status = 'approved')")
-  return mapPage(await paginate(
-    `SELECT c.id, c.name, c.name_te, c.profession, c.photo_media_id, EXISTS (SELECT 1 FROM user_favourites f WHERE f.user_id = $1 AND f.celebrity_id = c.id) AS following
-     FROM celebrities c ${f.sql} ORDER BY c.name, c.id`, f.params, query), toCelebrity)
+  const filter = { is_active: true, ...where({ profession: query.profession }), ...named(query.q, 'name', 'name_te') }
+  if (query.fan_club) filter.id = { $in: await db.distinct('fan_clubs', 'celebrity_id', { is_official: true, status: 'approved' }) }
+  return paginate('celebrities', filter, query, {
+    sort: { name: 1, id: 1 },
+    map: async (rows) => { const f = await followed(user?.id, 'celebrity', rows.map((x) => x.id)); return rows.map((x) => toCelebrity(x, f.has(x.id))) },
+  })
 })
 c.get('/celebrities/:id', { summary: 'Celebrity details, films and follower count', params: idParams }, async ({ user, params }) => {
-  const row = await db.one(
-    `SELECT c.id, c.name, c.name_te, c.profession, c.bio, c.photo_media_id,
-       EXISTS (SELECT 1 FROM user_favourites f WHERE f.user_id = $1 AND f.celebrity_id = c.id) AS following,
-       (SELECT count(*) FROM user_favourites f WHERE f.celebrity_id = c.id) AS followers
-     FROM celebrities c WHERE c.id = $2 AND c.is_active`, [user?.id ?? null, params.id])
+  const row = await db.one('celebrities', { id: params.id, is_active: true })
   if (!row) throw notFound('Celebrity')
-  const movies = await db.many(
-    `SELECT m.id, m.title, m.title_te, m.release_date, m.poster_media_id FROM movies m JOIN movie_cast x ON x.movie_id = m.id
-     WHERE x.celebrity_id = $1 AND m.is_active ORDER BY m.release_date DESC NULLS FIRST, m.id LIMIT 50`, [row.id])
-  return { ...toCelebrity(row), movies: movies.map(toMovie) }
+  const [following, followers, castIn] = await Promise.all([
+    followed(user?.id, 'celebrity', [row.id]), db.count('user_favourites', { celebrity_id: row.id }), db.distinct('movie_cast', 'movie_id', { celebrity_id: row.id }),
+  ])
+  const movies = await db.aggregate('movies', [
+    { $match: { id: { $in: castIn }, is_active: true } },
+    { $addFields: { undated: { $cond: [{ $eq: [{ $ifNull: ['$release_date', null] }, null] }, 1, 0] } } },
+    { $sort: { undated: -1, release_date: -1, id: 1 } }, { $limit: 50 },
+  ])
+  return {
+    ...toCelebrity(row, following.has(row.id)), bio: row.bio, followers,
+    movies: movies.map((m) => ({ id: m.id, title: m.title, title_te: m.title_te, release_date: m.release_date ?? null, poster_url: publicMediaUrl(m.poster_media_id) })),
+  }
 })
+
+/** Movies sorted newest first, with undated ones at the top as they are usually just announced. */
+const newestFirst = (match) => [
+  { $match: match },
+  { $addFields: { undated: { $cond: [{ $eq: [{ $ifNull: ['$release_date', null] }, null] }, 1, 0] } } },
+  { $sort: { undated: -1, release_date: -1, title: 1, id: 1 } },
+]
 
 c.get('/movies', {
   summary: 'Search movies', paginated: true,
   query: search.extend({ language: text(5, 0).optional(), status: z.enum(['announced', 'upcoming', 'in_cinemas', 'released', 'postponed']).optional() }),
 }, async ({ user, query }) => {
-  const f = filters([user?.id ?? null]).raw('m.is_active').add('(m.title ILIKE ? OR m.title_te ILIKE ?)', like(query.q))
-    .add('m.language = ?', query.language).add('m.release_status = ?', query.status)
-  return mapPage(await paginate(
-    `SELECT m.id, m.title, m.title_te, m.language, m.release_date, m.release_status, m.poster_media_id,
-       EXISTS (SELECT 1 FROM user_favourites f WHERE f.user_id = $1 AND f.movie_id = m.id) AS following
-     FROM movies m ${f.sql} ORDER BY m.release_date DESC NULLS FIRST, m.title, m.id`, f.params, query), toMovie)
+  const match = { is_active: true, ...where({ language: query.language, release_status: query.status }), ...named(query.q, 'title', 'title_te') }
+  return paginatePipeline('movies', newestFirst(match), query, {
+    map: async (rows) => { const f = await followed(user?.id, 'movie', rows.map((m) => m.id)); return rows.map((m) => toMovie(m, { following: f.has(m.id) })) },
+  })
 })
 
 /** Links are checked again when shown, so removing a domain from a provider hides its old links at once. */
 async function ticketLinks(movieId, city) {
-  const rows = await db.many(
-    `SELECT l.id, l.url, l.city, p.name AS provider, p.domains FROM movie_ticket_links l JOIN ticket_providers p ON p.id = l.provider_id
-     WHERE l.movie_id = $1 AND l.is_active AND p.is_active AND ($2::text IS NULL OR l.city = '' OR lower(l.city) = lower($2))
-     ORDER BY l.sort_order, p.sort_order, p.name`, [movieId, city || null])
-  return rows.filter((l) => urlAllowed(l.url, l.domains)).map(({ domains: _domains, ...l }) => l)
+  const providers = await db.find('ticket_providers', { is_active: true })
+  const links = await db.find('movie_ticket_links', { movie_id: movieId, is_active: true, provider_id: { $in: providers.map((p) => p.id) } })
+  const providerOf = new Map(providers.map((p) => [p.id, p]))
+  return links
+    .filter((l) => !city || l.city === '' || l.city.toLowerCase() === city.toLowerCase())
+    .sort((a, b) => a.sort_order - b.sort_order || providerOf.get(a.provider_id).sort_order - providerOf.get(b.provider_id).sort_order
+      || providerOf.get(a.provider_id).name.localeCompare(providerOf.get(b.provider_id).name))
+    .filter((l) => urlAllowed(l.url, providerOf.get(l.provider_id).domains))
+    .map((l) => ({ id: l.id, url: l.url, city: l.city, provider: providerOf.get(l.provider_id).name }))
 }
 
 c.get('/movies/:id', { summary: 'Movie details, cast, genres, ticket links and OTT listings', params: idParams }, async ({ user, params }) => {
-  const row = await db.one(
-    `SELECT m.id, m.title, m.title_te, m.synopsis, m.language, m.release_date, m.release_status, m.locations, m.poster_media_id,
-       EXISTS (SELECT 1 FROM user_favourites f WHERE f.user_id = $1 AND f.movie_id = m.id) AS following,
-       (SELECT count(*) FROM user_favourites f WHERE f.movie_id = m.id) AS followers,
-       COALESCE((SELECT jsonb_agg(jsonb_build_object('id', g.id, 'name', g.name, 'name_te', g.name_te) ORDER BY g.name) FROM movie_genres x JOIN genres g ON g.id = x.genre_id WHERE x.movie_id = m.id), '[]') AS genres,
-       COALESCE((SELECT jsonb_agg(jsonb_build_object('id', s.id, 'name', s.name, 'name_te', s.name_te, 'profession', s.profession) ORDER BY s.name) FROM movie_cast x JOIN celebrities s ON s.id = x.celebrity_id WHERE x.movie_id = m.id AND s.is_active), '[]') AS cast_members,
-       COALESCE((SELECT jsonb_agg(jsonb_build_object('id', o.id, 'platform', p.name, 'status', o.status) ORDER BY p.name) FROM ott_releases o JOIN ott_platforms p ON p.id = o.platform_id WHERE o.movie_id = m.id AND o.is_active AND p.is_active), '[]') AS ott
-     FROM movies m WHERE m.id = $2 AND m.is_active`, [user?.id ?? null, params.id])
-  if (!row) throw notFound('Movie')
-  return { ...toMovie(row), ticket_links: await ticketLinks(row.id) }
+  const m = await db.one('movies', { id: params.id, is_active: true })
+  if (!m) throw notFound('Movie')
+  const [following, followers, genreIds, castIds, ott, platforms] = await Promise.all([
+    followed(user?.id, 'movie', [m.id]), db.count('user_favourites', { movie_id: m.id }),
+    db.distinct('movie_genres', 'genre_id', { movie_id: m.id }), db.distinct('movie_cast', 'celebrity_id', { movie_id: m.id }),
+    db.find('ott_releases', { movie_id: m.id, is_active: true }), db.find('ott_platforms', { is_active: true }),
+  ])
+  const [genres, cast] = await Promise.all([
+    db.find('genres', { id: { $in: genreIds } }, { sort: { name: 1 } }), db.find('celebrities', { id: { $in: castIds }, is_active: true }, { sort: { name: 1 } }),
+  ])
+  const platformOf = new Map(platforms.map((p) => [p.id, p]))
+  return {
+    ...toMovie(m, { synopsis: m.synopsis, locations: m.locations, following: following.has(m.id), followers }),
+    genres: genres.map((g) => ({ id: g.id, name: g.name, name_te: g.name_te })),
+    cast_members: cast.map((x) => ({ id: x.id, name: x.name, name_te: x.name_te, profession: x.profession })),
+    ott: ott.filter((o) => platformOf.has(o.platform_id)).map((o) => ({ id: o.id, platform: platformOf.get(o.platform_id).name, status: o.status }))
+      .sort((a, b) => a.platform.localeCompare(b.platform)),
+    ticket_links: await ticketLinks(m.id),
+  }
 })
 
 // ── Ticket Hub ──
 const t = api('tickets')
 export const ticketsRouter = t.router
 t.get('/tickets', { summary: 'Movies with authorized booking links. Booking happens on the provider site.', query: search.extend({ city: text(80, 0).optional(), language: text(5, 0).optional() }), paginated: true }, async ({ query }) => {
-  const f = filters().raw('m.is_active').add('(m.title ILIKE ? OR m.title_te ILIKE ?)', like(query.q)).add('m.language = ?', query.language)
-  if (query.city) f.add("EXISTS (SELECT 1 FROM movie_ticket_links l JOIN ticket_providers p ON p.id = l.provider_id WHERE l.movie_id = m.id AND l.is_active AND p.is_active AND (l.city = '' OR lower(l.city) = lower(?)))", query.city)
-  else f.raw('EXISTS (SELECT 1 FROM movie_ticket_links l JOIN ticket_providers p ON p.id = l.provider_id WHERE l.movie_id = m.id AND l.is_active AND p.is_active)')
-  const page = await paginate(
-    `SELECT m.id, m.title, m.title_te, m.language, m.release_date, m.release_status, m.locations, m.poster_media_id FROM movies m ${f.sql} ORDER BY m.release_date DESC NULLS LAST, m.id`, f.params, query)
-  return { ...page, items: await Promise.all(page.items.map(async (m) => ({ ...toMovie(m), ticket_links: await ticketLinks(m.id, query.city) }))) }
+  const providers = await db.distinct('ticket_providers', 'id', { is_active: true })
+  const city = query.city && { $in: ['', ...await db.distinct('movie_ticket_links', 'city', { city: { $regex: `^${query.city.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' } })] }
+  const withLinks = await db.distinct('movie_ticket_links', 'movie_id', { is_active: true, provider_id: { $in: providers }, ...(city && { city }) })
+  const match = { is_active: true, id: { $in: withLinks }, ...where({ language: query.language }), ...named(query.q, 'title', 'title_te') }
+  return paginate('movies', match, query, {
+    sort: { release_date: -1, id: 1 },
+    map: (rows) => Promise.all(rows.map(async (m) => toMovie(m, { locations: m.locations, ticket_links: await ticketLinks(m.id, query.city) }))),
+  })
 })
-t.get('/tickets/cities', { summary: 'Cities that have booking links' }, async () => ({
-  items: (await db.many("SELECT DISTINCT l.city FROM movie_ticket_links l JOIN ticket_providers p ON p.id = l.provider_id WHERE l.is_active AND p.is_active AND l.city <> '' ORDER BY l.city")).map((x) => x.city),
-}))
+t.get('/tickets/cities', { summary: 'Cities that have booking links' }, async () => {
+  const providers = await db.distinct('ticket_providers', 'id', { is_active: true })
+  const cities = await db.distinct('movie_ticket_links', 'city', { is_active: true, provider_id: { $in: providers }, city: { $ne: '' } })
+  return { items: cities.sort() }
+})
 
 // ── OTT Hub ──
 const o = api('ott')
 export const ottRouter = o.router
-o.get('/ott-platforms', { summary: 'OTT platforms' }, async () => ({ items: await db.many('SELECT id, name, homepage_url FROM ott_platforms WHERE is_active ORDER BY sort_order, name') }))
+o.get('/ott-platforms', { summary: 'OTT platforms' }, async () => ({
+  items: (await db.find('ott_platforms', { is_active: true }, { sort: { sort_order: 1, name: 1 } })).map((p) => ({ id: p.id, name: p.name, homepage_url: p.homepage_url })),
+}))
 
-const OTT = `SELECT o.id, o.title, o.title_te, o.content_type, o.language, o.release_date, o.synopsis, o.status, o.destination_url, o.region_note, o.is_featured, o.movie_id, o.poster_media_id,
-  p.id AS platform_id, p.name AS platform, p.homepage_url, p.domains, g.name AS genre, g.name_te AS genre_te
-  FROM ott_releases o JOIN ott_platforms p ON p.id = o.platform_id LEFT JOIN genres g ON g.id = o.genre_id`
-function toOtt({ domains, destination_url: url, homepage_url: home, ...row }) {
-  // Only a title-specific link suggests availability. Otherwise the app gets the homepage, clearly labelled.
-  const titleLink = row.status === 'removed' || !urlAllowed(url, domains) ? null : url
-  return {
-    ...toMovie(row),
-    is_confirmed: !['unconfirmed', 'removed'].includes(row.status),
-    link: titleLink ? { url: titleLink, kind: 'title' } : urlAllowed(home, domains) ? { url: home, kind: 'homepage' } : null,
-  }
+/** OTT releases as the apps show them, with platform, genre and the safest link available. */
+async function toOtt(rows) {
+  const [platforms, genres] = await Promise.all([byId('ott_platforms', rows.map((x) => x.platform_id)), byId('genres', rows.map((x) => x.genre_id))])
+  return rows.map((row) => {
+    const p = platforms.get(row.platform_id)
+    const g = genres.get(row.genre_id)
+    // Only a title-specific link suggests availability. Otherwise the app gets the homepage, clearly labelled.
+    const titleLink = row.status === 'removed' || !urlAllowed(row.destination_url, p.domains) ? null : row.destination_url
+    return {
+      id: row.id, title: row.title, title_te: row.title_te, content_type: row.content_type, language: row.language, release_date: row.release_date ?? null,
+      synopsis: row.synopsis, status: row.status, region_note: row.region_note, is_featured: row.is_featured, movie_id: row.movie_id ?? null,
+      platform_id: p.id, platform: p.name, genre: g?.name ?? null, genre_te: g?.name_te ?? null, poster_url: publicMediaUrl(row.poster_media_id),
+      is_confirmed: !['unconfirmed', 'removed'].includes(row.status),
+      link: titleLink ? { url: titleLink, kind: 'title' } : urlAllowed(p.homepage_url, p.domains) ? { url: p.homepage_url, kind: 'homepage' } : null,
+    }
+  })
 }
+const livePlatforms = () => db.distinct('ott_platforms', 'id', { is_active: true })
+
 o.get('/ott-releases', {
   summary: 'Search and filter OTT releases. Use is_confirmed, not the date, to tell whether a release is confirmed.', paginated: true,
   query: search.extend({
@@ -113,20 +161,23 @@ o.get('/ott-releases', {
     status: z.enum(['upcoming', 'released', 'delayed', 'unconfirmed', 'removed']).optional(), movie_id: id.optional(), featured: z.enum(['true']).optional(),
   }),
 }, async ({ query }) => {
-  const f = filters().raw('o.is_active').raw('p.is_active').add('(o.title ILIKE ? OR o.title_te ILIKE ?)', like(query.q))
-    .add('o.platform_id = ?', query.platform_id).add('o.language = ?', query.language).add('o.content_type = ?', query.content_type)
-    .add('o.status = ?', query.status).add('o.movie_id = ?', query.movie_id)
-  if (query.featured) f.raw('o.is_featured')
-  if (!query.status) f.raw("o.status <> 'removed'")
-  return mapPage(await paginate(`${OTT} ${f.sql} ORDER BY o.is_featured DESC, o.release_date DESC NULLS LAST, o.title, o.id`, f.params, query), toOtt)
+  const match = {
+    is_active: true, platform_id: { $in: (await livePlatforms()).filter((p) => !query.platform_id || p === query.platform_id) },
+    ...where({ language: query.language, content_type: query.content_type, movie_id: query.movie_id }), ...named(query.q, 'title', 'title_te'),
+    status: query.status ?? { $ne: 'removed' }, ...(query.featured && { is_featured: true }),
+  }
+  return paginate('ott_releases', match, query, { sort: { is_featured: -1, release_date: -1, title: 1, id: 1 }, map: toOtt })
 })
 o.get('/ott-releases/:id', { summary: 'OTT release with sources and related listings', params: idParams }, async ({ params }) => {
-  const row = await db.one(`${OTT} WHERE o.id = $1 AND o.is_active AND p.is_active`, [params.id])
+  const platforms = await livePlatforms()
+  const row = await db.one('ott_releases', { id: params.id, is_active: true, platform_id: { $in: platforms } })
   if (!row) throw notFound('OTT release')
+  const [shaped] = await toOtt([row])
+  const related = row.movie_id ? await db.find('ott_releases', { movie_id: row.movie_id, id: { $ne: row.id }, is_active: true, platform_id: { $in: platforms } }, { limit: 10 }) : []
   return {
-    ...toOtt(row),
-    sources: (await db.many('SELECT url FROM ott_release_sources WHERE release_id = $1 ORDER BY url', [row.id])).map((s) => s.url),
-    related: row.movie_id ? (await db.many(`${OTT} WHERE o.movie_id = $1 AND o.id <> $2 AND o.is_active AND p.is_active LIMIT 10`, [row.movie_id, row.id])).map(toOtt) : [],
+    ...shaped,
+    sources: (await db.find('ott_release_sources', { release_id: row.id }, { sort: { url: 1 } })).map((s) => s.url),
+    related: await toOtt(related),
   }
 })
 
@@ -136,41 +187,61 @@ export const youtubeRouter = y.router
 export const YOUTUBE_DOMAINS = ['youtube.com', 'youtu.be']
 const discovery = search.extend({ language: text(5, 0).optional(), channel_id: id.optional() })
 
-y.get('/youtube/channels', { summary: 'Official YouTube channels', query: search, paginated: true }, ({ query }) => {
-  const f = filters().raw('is_active').add('name ILIKE ?', like(query.q))
-  return paginate(`SELECT id, name, url, description, is_featured FROM youtube_channels ${f.sql} ORDER BY is_featured DESC, sort_order, name, id`, f.params, query)
-})
-y.get('/youtube/videos', { summary: 'Official YouTube videos that are still available', query: discovery.extend({ movie_id: id.optional() }), paginated: true }, ({ query }) => {
-  const f = filters().raw('v.is_active').raw('c.is_active').raw("v.availability <> 'unavailable'")
-    .add('v.title ILIKE ?', like(query.q)).add('v.language = ?', query.language).add('v.channel_id = ?', query.channel_id).add('v.movie_id = ?', query.movie_id)
-  return paginate(
-    `SELECT v.id, v.title, v.url, v.language, v.availability, v.is_featured, v.movie_id, c.name AS channel, v.created_at
-     FROM youtube_videos v JOIN youtube_channels c ON c.id = v.channel_id ${f.sql} ORDER BY v.is_featured DESC, v.created_at DESC, v.id`, f.params, query)
+y.get('/youtube/channels', { summary: 'Official YouTube channels', query: search, paginated: true }, ({ query }) =>
+  paginate('youtube_channels', { is_active: true, ...where({ name: like(query.q) }) }, query, {
+    sort: { is_featured: -1, sort_order: 1, name: 1, id: 1 },
+    map: (rows) => rows.map((x) => ({ id: x.id, name: x.name, url: x.url, description: x.description, is_featured: x.is_featured })),
+  }))
+y.get('/youtube/videos', { summary: 'Official YouTube videos that are still available', query: discovery.extend({ movie_id: id.optional() }), paginated: true }, async ({ query }) => {
+  const channels = await db.find('youtube_channels', { is_active: true })
+  const match = {
+    is_active: true, availability: { $ne: 'unavailable' }, channel_id: { $in: channels.map((x) => x.id).filter((x) => !query.channel_id || x === query.channel_id) },
+    ...where({ title: like(query.q), language: query.language, movie_id: query.movie_id }),
+  }
+  return paginate('youtube_videos', match, query, {
+    sort: { is_featured: -1, created_at: -1, id: 1 },
+    map: (rows) => rows.map((v) => ({
+      id: v.id, title: v.title, url: v.url, language: v.language, availability: v.availability, is_featured: v.is_featured, movie_id: v.movie_id ?? null,
+      channel: channels.find((x) => x.id === v.channel_id)?.name, created_at: v.created_at,
+    })),
+  })
 })
 
 y.get('/youtube/shortcuts', { summary: 'Tiles that open YouTube on a topic, such as the latest trailers' }, async () => ({
-  items: (await db.many('SELECT id, title, title_te, url FROM youtube_shortcuts WHERE is_active ORDER BY sort_order, title')).filter((s) => urlAllowed(s.url, YOUTUBE_DOMAINS)),
+  items: (await db.find('youtube_shortcuts', { is_active: true }, { sort: { sort_order: 1, title: 1 } }))
+    .filter((s) => urlAllowed(s.url, YOUTUBE_DOMAINS)).map((s) => ({ id: s.id, title: s.title, title_te: s.title_te, url: s.url })),
 }))
 
 const live = api('live')
 export const liveRouter = live.router
 live.get('/live-links', { summary: 'Free live TV, OTT and FM links', query: z.object({ kind: z.enum(['tv', 'ott', 'fm']).optional() }) }, async ({ query }) => ({
-  items: await db.many(
-    'SELECT id, kind, name, description, url, language FROM live_links WHERE is_active AND ($1::text IS NULL OR kind = $1) ORDER BY kind, sort_order, name', [query.kind ?? null]),
+  items: (await db.find('live_links', { is_active: true, ...where({ kind: query.kind }) }, { sort: { kind: 1, sort_order: 1, name: 1 } }))
+    .map((x) => ({ id: x.id, kind: x.kind, name: x.name, description: x.description, url: x.url, language: x.language ?? null })),
 }))
 
 const tv = api('tv')
 export const tvRouter = tv.router
-tv.get('/tv/channels', { summary: 'TV channels with official links', query: search.extend({ language: text(5, 0).optional() }), paginated: true }, async ({ query }) => {
-  const f = filters().raw('is_active').add('name ILIKE ?', like(query.q)).add('language = ?', query.language)
-  const page = await paginate(`SELECT id, name, url, domains, language, description, is_featured FROM tv_channels ${f.sql} ORDER BY is_featured DESC, sort_order, name, id`, f.params, query)
-  return mapPage(page, ({ domains, ...row }) => ({ ...row, url: urlAllowed(row.url, domains) ? row.url : null }))
-})
+tv.get('/tv/channels', { summary: 'TV channels with official links', query: search.extend({ language: text(5, 0).optional() }), paginated: true }, ({ query }) =>
+  paginate('tv_channels', { is_active: true, ...where({ name: like(query.q), language: query.language }) }, query, {
+    sort: { is_featured: -1, sort_order: 1, name: 1, id: 1 },
+    map: (rows) => rows.map((x) => ({
+      id: x.id, name: x.name, url: urlAllowed(x.url, x.domains) ? x.url : null, language: x.language, description: x.description, is_featured: x.is_featured,
+    })),
+  }))
 tv.get('/tv/programmes', { summary: 'TV programmes with official links', query: discovery, paginated: true }, async ({ query }) => {
-  const f = filters().raw('p.is_active').raw('c.is_active').raw("p.availability <> 'unavailable'")
-    .add('p.title ILIKE ?', like(query.q)).add('c.language = ?', query.language).add('p.channel_id = ?', query.channel_id)
-  const page = await paginate(
-    `SELECT p.id, p.title, p.url, p.schedule, p.availability, p.is_featured, c.name AS channel, c.domains FROM tv_programmes p JOIN tv_channels c ON c.id = p.channel_id ${f.sql}
-     ORDER BY p.is_featured DESC, p.title, p.id`, f.params, query)
-  return mapPage(page, ({ domains, ...row }) => ({ ...row, url: urlAllowed(row.url, domains) ? row.url : null }))
+  const channels = await db.find('tv_channels', { is_active: true, ...where({ language: query.language }) })
+  const match = {
+    is_active: true, availability: { $ne: 'unavailable' }, channel_id: { $in: channels.map((x) => x.id).filter((x) => !query.channel_id || x === query.channel_id) },
+    ...where({ title: like(query.q) }),
+  }
+  return paginate('tv_programmes', match, query, {
+    sort: { is_featured: -1, title: 1, id: 1 },
+    map: (rows) => rows.map((p) => {
+      const channel = channels.find((x) => x.id === p.channel_id)
+      return {
+        id: p.id, title: p.title, url: urlAllowed(p.url, channel.domains) ? p.url : null, schedule: p.schedule, availability: p.availability,
+        is_featured: p.is_featured, channel: channel.name,
+      }
+    }),
+  })
 })

@@ -1,55 +1,150 @@
 import { z } from 'zod'
-import { db, transaction } from '../db/index.js'
+import { db, lockUser, newId, transaction } from '../db/index.js'
 import { attachMedia, publicMediaUrl, releaseMedia, signedMediaUrl } from '../lib/media.js'
 import { notify } from '../lib/notify.js'
+import { blockedIds, VISIBLE_ACCOUNT } from '../lib/people.js'
 import { award, qualifyReferral } from '../lib/points.js'
 import { api } from '../lib/route.js'
 import { currentSubscription } from './payments.js'
-import { badRequest, filters, forbidden, httpsUrl, id, idParams, like, notFound, pageQuery, paginate, setting, text } from '../lib/util.js'
+import { badRequest, byId, forbidden, httpsUrl, id, idParams, like, notFound, pageQuery, paginate, paginatePipeline, setting, text } from '../lib/util.js'
 
 const r = api('posts')
 export default r.router
+const HOUR = 3_600_000
 
 /*
  * The single rule for who can see a post. Feeds, profiles, clubs, search, comments, reactions, saves
- * and media all use it. $1 is always the viewer's id, or null for a guest. p is the post.
+ * and media all use it:
+ *  - the author's account is active or restricted, and neither person has blocked the other;
+ *  - outside clubs, a private author's posts are only for themselves and accepted followers;
+ *  - club posts are only in approved clubs that are public or that the viewer is an active member of;
+ *  - pending posts are only shown to their author.
+ * visibleFilter(viewerId) returns this as a MongoDB filter on posts.
  */
-export const VISIBLE = `
-  EXISTS (SELECT 1 FROM users au JOIN user_profiles ap ON ap.user_id = au.id WHERE au.id = p.author_id AND au.status IN ('active','restricted')
-    AND (p.club_id IS NOT NULL OR au.id = $1 OR NOT ap.is_private
-      OR EXISTS (SELECT 1 FROM follows vf WHERE vf.follower_id = $1 AND vf.followee_id = au.id AND vf.status = 'accepted')))
-  AND NOT EXISTS (SELECT 1 FROM blocks vb WHERE (vb.blocker_id = $1 AND vb.blocked_id = p.author_id) OR (vb.blocker_id = p.author_id AND vb.blocked_id = $1))
-  AND (p.club_id IS NULL OR EXISTS (SELECT 1 FROM fan_clubs vc WHERE vc.id = p.club_id AND vc.status = 'approved' AND (vc.visibility = 'public'
-      OR EXISTS (SELECT 1 FROM fan_club_members vm WHERE vm.club_id = vc.id AND vm.user_id = $1 AND vm.status = 'active'))))
-  AND (p.status = 'published' OR (p.status = 'pending' AND p.author_id = $1))`
+export async function visibleFilter(viewerId, tx = db) {
+  const [hiddenAccounts, blocked, privateProfiles, following, publicClubs, memberships] = await Promise.all([
+    tx.distinct('users', 'id', { status: { $nin: VISIBLE_ACCOUNT.status.$in } }),
+    blockedIds(viewerId, tx),
+    tx.distinct('user_profiles', 'user_id', { is_private: true }),
+    viewerId ? tx.distinct('follows', 'followee_id', { follower_id: viewerId, status: 'accepted' }) : [],
+    tx.distinct('fan_clubs', 'id', { status: 'approved', visibility: 'public' }),
+    viewerId ? tx.distinct('fan_club_members', 'club_id', { user_id: viewerId, status: 'active' }) : [],
+  ])
+  const followed = new Set(following)
+  const closed = privateProfiles.filter((p) => p !== viewerId && !followed.has(p))
+  const memberClubs = memberships.length ? await tx.distinct('fan_clubs', 'id', { id: { $in: memberships }, status: 'approved' }) : []
+  return {
+    $and: [
+      { author_id: { $nin: [...hiddenAccounts, ...blocked] } },
+      { $or: [{ club_id: { $ne: null } }, { author_id: { $nin: closed } }] },
+      { $or: [{ club_id: null }, { club_id: { $in: [...publicClubs, ...memberClubs] } }] },
+      viewerId ? { $or: [{ status: 'published' }, { status: 'pending', author_id: viewerId }] } : { status: 'published' },
+    ],
+  }
+}
 
-const AUTHOR = (column) => `(SELECT jsonb_build_object('id', x.user_id, 'username', x.username, 'display_name', x.display_name, 'avatar', x.avatar_media_id,
-  'city', CASE WHEN x.show_city THEN x.city ELSE '' END,
-  'favourite', (SELECT jsonb_build_object('name', c.name, 'name_te', c.name_te) FROM user_favourites f JOIN celebrities c ON c.id = f.celebrity_id WHERE f.user_id = x.user_id ORDER BY f.created_at LIMIT 1))
-  FROM user_profiles x WHERE x.user_id = ${column}) AS author`
-const toAuthor = ({ avatar, ...a }) => ({ ...a, avatar_url: publicMediaUrl(avatar) })
+/** Author details shown on posts and comments: card fields plus the first star they favourited. */
+export async function authorsOf(userIds, tx = db) {
+  const ids = [...new Set(userIds.filter(Boolean))]
+  const [profiles, favourites] = await Promise.all([
+    tx.find('user_profiles', { user_id: { $in: ids } }),
+    tx.find('user_favourites', { user_id: { $in: ids }, celebrity_id: { $exists: true } }, { sort: { created_at: 1 } }),
+  ])
+  const firstStar = new Map()
+  for (const f of favourites) if (!firstStar.has(f.user_id)) firstStar.set(f.user_id, f.celebrity_id)
+  const stars = await byId('celebrities', [...firstStar.values()], tx)
+  return new Map(profiles.map((p) => {
+    const star = stars.get(firstStar.get(p.user_id))
+    return [p.user_id, {
+      id: p.user_id, username: p.username, display_name: p.display_name, city: p.show_city ? p.city : '',
+      favourite: star ? { name: star.name, name_te: star.name_te } : null, avatar_url: publicMediaUrl(p.avatar_media_id),
+    }]
+  }))
+}
 
-const POST = `SELECT p.id, p.kind, p.body, p.link_url, p.is_announcement, p.status, p.created_at, p.author_id = $1 AS is_mine, ${AUTHOR('p.author_id')},
-  (SELECT jsonb_build_object('id', c.id, 'name', c.name) FROM fan_clubs c WHERE c.id = p.club_id) AS club,
-  (SELECT jsonb_build_object('id', m.id, 'title', m.title, 'title_te', m.title_te, 'poster', m.poster_media_id) FROM movies m WHERE m.id = p.movie_id) AS movie,
-  COALESCE((SELECT jsonb_agg(jsonb_build_object('id', a.id, 'kind', a.kind, 'width', a.width, 'height', a.height) ORDER BY pm.sort_order)
-    FROM post_media pm JOIN media_assets a ON a.id = pm.media_id WHERE pm.post_id = p.id), '[]') AS media,
-  (SELECT count(*) FROM reactions x WHERE x.post_id = p.id) AS reaction_count,
-  (SELECT count(*) FROM comments x WHERE x.post_id = p.id AND x.status = 'published') AS comment_count,
-  (SELECT type FROM reactions x WHERE x.post_id = p.id AND x.user_id = $1) AS my_reaction,
-  EXISTS (SELECT 1 FROM saved_posts s WHERE s.post_id = p.id AND s.user_id = $1) AS saved
-  FROM posts p`
-const toPost = (row) => ({ ...row, author: toAuthor(row.author), movie: row.movie && { ...row.movie, poster_url: publicMediaUrl(row.movie.poster) }, media: row.media.map((m) => ({ ...m, url: signedMediaUrl(m.id) })) })
+/** Turns post documents into what the apps show: author, club, movie, media, counts and the viewer's own state. */
+export async function hydratePosts(posts, viewerId, tx = db) {
+  if (!posts.length) return []
+  const ids = posts.map((p) => p.id)
+  const [authors, clubs, movies, links, reactionCounts, commentCounts, mine, saved] = await Promise.all([
+    authorsOf(posts.map((p) => p.author_id), tx),
+    byId('fan_clubs', posts.map((p) => p.club_id), tx),
+    byId('movies', posts.map((p) => p.movie_id), tx),
+    tx.find('post_media', { post_id: { $in: ids } }, { sort: { sort_order: 1 } }),
+    tx.aggregate('reactions', [{ $match: { post_id: { $in: ids } } }, { $group: { _id: '$post_id', n: { $sum: 1 } } }]),
+    tx.aggregate('comments', [{ $match: { post_id: { $in: ids }, status: 'published' } }, { $group: { _id: '$post_id', n: { $sum: 1 } } }]),
+    viewerId ? tx.find('reactions', { post_id: { $in: ids }, user_id: viewerId }) : [],
+    viewerId ? tx.find('saved_posts', { post_id: { $in: ids }, user_id: viewerId }) : [],
+  ])
+  const media = await byId('media_assets', links.map((l) => l.media_id), tx)
+  const count = (rows) => new Map(rows.map((x) => [x._id, x.n]))
+  const reactionsOf = count(reactionCounts), commentsOf = count(commentCounts)
+  const myReaction = new Map(mine.map((x) => [x.post_id, x.type]))
+  const savedIds = new Set(saved.map((x) => x.post_id))
+  return posts.map((p) => {
+    const movie = movies.get(p.movie_id)
+    const club = clubs.get(p.club_id)
+    return {
+      id: p.id, kind: p.kind, body: p.body, link_url: p.link_url ?? null, is_announcement: p.is_announcement, status: p.status, created_at: p.created_at,
+      is_mine: p.author_id === viewerId, author: authors.get(p.author_id) ?? null,
+      club: club ? { id: club.id, name: club.name } : null,
+      movie: movie ? { id: movie.id, title: movie.title, title_te: movie.title_te, poster: movie.poster_media_id ?? null, poster_url: publicMediaUrl(movie.poster_media_id) } : null,
+      media: links.filter((l) => l.post_id === p.id).map((l) => media.get(l.media_id)).filter(Boolean)
+        .map((m) => ({ id: m.id, kind: m.kind, width: m.width, height: m.height, url: signedMediaUrl(m.id) })),
+      reaction_count: reactionsOf.get(p.id) ?? 0, comment_count: commentsOf.get(p.id) ?? 0,
+      my_reaction: myReaction.get(p.id) ?? null, saved: savedIds.has(p.id),
+    }
+  })
+}
 
-export async function listPosts(user, query, build, order = 'p.created_at DESC, p.id', join = '') {
-  const f = filters([user?.id ?? null]).raw(VISIBLE)
-  build?.(f)
-  const page = await paginate(`${POST} ${join} ${f.sql} ORDER BY ${order}`, f.params, query)
-  return { ...page, items: page.items.map(toPost) }
+/**
+ * Lists posts the viewer can see, matching extra (a filter on posts). order is 'latest' (default),
+ * 'popular', 'for_you', 'announcements' or 'saved'.
+ */
+export async function listPosts(user, query, extra = {}, order = 'latest') {
+  const viewerId = user?.id ?? null
+  const match = { $and: [await visibleFilter(viewerId), extra] }
+  const map = (rows) => hydratePosts(rows, viewerId)
+  if (order === 'latest' || order === 'announcements') {
+    const sort = order === 'announcements' ? { is_announcement: -1, created_at: -1, id: 1 } : { created_at: -1, id: 1 }
+    return paginate('posts', match, query, { sort, map })
+  }
+  if (order === 'popular') {
+    return paginatePipeline('posts', [
+      { $match: match },
+      { $lookup: { from: 'reactions', localField: 'id', foreignField: 'post_id', as: 'r', pipeline: [{ $project: { _id: 1 } }] } },
+      { $lookup: { from: 'comments', localField: 'id', foreignField: 'post_id', as: 'c', pipeline: [{ $match: { status: 'published' } }, { $project: { _id: 1 } }] } },
+      { $addFields: { score: { $add: [{ $size: '$r' }, { $multiply: [2, { $size: '$c' }] }] } } },
+      { $sort: { score: -1, created_at: -1, id: 1 } },
+      { $project: { r: 0, c: 0, score: 0 } },
+    ], query, { map })
+  }
+  // For you: recent posts, boosted by people, stars, movies and clubs the viewer follows.
+  const [following, favourites, clubs] = viewerId ? await Promise.all([
+    db.distinct('follows', 'followee_id', { follower_id: viewerId, status: 'accepted' }),
+    db.find('user_favourites', { user_id: viewerId }),
+    db.distinct('fan_club_members', 'club_id', { user_id: viewerId, status: 'active' }),
+  ]) : [[], [], []]
+  const movies = favourites.map((f) => f.movie_id).filter(Boolean)
+  const stars = favourites.map((f) => f.celebrity_id).filter(Boolean)
+  const boost = (condition, hours) => ({ $cond: [condition, hours * HOUR, 0] })
+  return paginatePipeline('posts', [
+    { $match: match },
+    {
+      $addFields: {
+        score: {
+          $add: ['$created_at', boost({ $in: ['$author_id', following] }, 12),
+            boost({ $or: [{ $in: ['$movie_id', movies] }, { $in: ['$celebrity_id', stars] }] }, 8), boost({ $in: ['$club_id', clubs] }, 8)],
+        },
+      },
+    },
+    { $sort: { score: -1, id: 1 } },
+    { $project: { score: 0 } },
+  ], query, { map })
 }
 
 export async function visiblePost(user, postId, tx = db) {
-  const row = await tx.one(`SELECT p.id, p.author_id, p.club_id, p.status FROM posts p WHERE p.id = $2 AND ${VISIBLE}`, [user?.id ?? null, postId])
+  const row = await tx.one('posts', { $and: [{ id: postId }, await visibleFilter(user?.id ?? null, tx)] })
   if (!row) throw notFound('Post')
   return row
 }
@@ -69,9 +164,9 @@ export async function afterPublish(tx, post) {
   await award(tx, post.author_id, 'post_published', post.id)
   await qualifyReferral(tx, post.author_id, 'first_post')
   if (post.club_id && post.is_announcement) {
-    const club = await tx.one('SELECT name FROM fan_clubs WHERE id = $1', [post.club_id])
-    const members = await tx.many("SELECT user_id FROM fan_club_members WHERE club_id = $1 AND status = 'active' AND user_id <> $2", [post.club_id, post.author_id])
-    await notify(tx, members.map((m) => m.user_id), 'club_announcement', { club: club.name, postId: post.id }, `announcement:${post.id}`)
+    const club = await tx.one('fan_clubs', { id: post.club_id })
+    const members = await tx.distinct('fan_club_members', 'user_id', { club_id: post.club_id, status: 'active', user_id: { $ne: post.author_id } })
+    await notify(tx, members, 'club_announcement', { club: club.name, postId: post.id }, `announcement:${post.id}`)
   }
 }
 
@@ -82,35 +177,53 @@ r.get('/posts', {
     feed: z.enum(['for_you', 'following', 'latest', 'popular']).default('latest'),
     tag: text(50, 0).optional(), q: text(80, 0).optional(), movie_id: id.optional(), celebrity_id: id.optional(), club_id: id.optional(),
   }),
-}, ({ user, query }) => {
-  const build = (f) => {
-    f.add('EXISTS (SELECT 1 FROM post_hashtags h WHERE h.post_id = p.id AND h.tag = ?)', query.tag?.replace('#', '').toLowerCase())
-      .add('p.body ILIKE ?', like(query.q)).add('p.movie_id = ?', query.movie_id).add('p.celebrity_id = ?', query.celebrity_id).add('p.club_id = ?', query.club_id)
-    if (query.feed === 'following') {
-      f.raw(`(p.author_id = $1 OR EXISTS (SELECT 1 FROM follows x WHERE x.follower_id = $1 AND x.followee_id = p.author_id AND x.status = 'accepted')
-        OR EXISTS (SELECT 1 FROM fan_club_members x WHERE x.user_id = $1 AND x.club_id = p.club_id AND x.status = 'active')
-        OR EXISTS (SELECT 1 FROM user_favourites x WHERE x.user_id = $1 AND (x.movie_id = p.movie_id OR x.celebrity_id = p.celebrity_id)))`)
-    }
-    if (query.feed === 'popular') f.raw("p.created_at > now() - interval '7 days'")
+}, async ({ user, query }) => {
+  const extra = { $and: [] }
+  const tag = query.tag?.replace('#', '').toLowerCase()
+  if (tag) extra.$and.push({ id: { $in: await db.distinct('post_hashtags', 'post_id', { tag }) } })
+  if (query.q) extra.$and.push({ body: like(query.q) })
+  for (const key of ['movie_id', 'celebrity_id', 'club_id']) if (query[key]) extra.$and.push({ [key]: query[key] })
+  if (query.feed === 'following') {
+    const viewerId = user?.id ?? null
+    const [following, favourites, clubs] = await Promise.all([
+      db.distinct('follows', 'followee_id', { follower_id: viewerId, status: 'accepted' }),
+      db.find('user_favourites', { user_id: viewerId }),
+      db.distinct('fan_club_members', 'club_id', { user_id: viewerId, status: 'active' }),
+    ])
+    extra.$and.push({
+      $or: [
+        { author_id: { $in: [viewerId, ...following] } }, { club_id: { $in: clubs } },
+        { movie_id: { $in: favourites.map((f) => f.movie_id).filter(Boolean) } }, { celebrity_id: { $in: favourites.map((f) => f.celebrity_id).filter(Boolean) } },
+      ],
+    })
   }
-  const order = {
-    popular: `((SELECT count(*) FROM reactions x WHERE x.post_id = p.id) + 2 * (SELECT count(*) FROM comments x WHERE x.post_id = p.id AND x.status = 'published')) DESC, p.created_at DESC, p.id`,
-    for_you: `p.created_at
-      + CASE WHEN EXISTS (SELECT 1 FROM follows x WHERE x.follower_id = $1 AND x.followee_id = p.author_id AND x.status = 'accepted') THEN interval '12 hours' ELSE interval '0' END
-      + CASE WHEN EXISTS (SELECT 1 FROM user_favourites x WHERE x.user_id = $1 AND (x.movie_id = p.movie_id OR x.celebrity_id = p.celebrity_id)) THEN interval '8 hours' ELSE interval '0' END
-      + CASE WHEN EXISTS (SELECT 1 FROM fan_club_members x WHERE x.user_id = $1 AND x.club_id = p.club_id AND x.status = 'active') THEN interval '8 hours' ELSE interval '0' END DESC, p.id`,
-  }[query.feed] ?? (query.club_id ? 'p.is_announcement DESC, p.created_at DESC, p.id' : undefined)
-  return listPosts(user, query, build, order)
+  if (query.feed === 'popular') extra.$and.push({ created_at: { $gt: new Date(Date.now() - 7 * 24 * HOUR) } })
+  const order = query.feed === 'popular' ? 'popular' : query.feed === 'for_you' ? 'for_you' : query.club_id ? 'announcements' : 'latest'
+  return listPosts(user, query, extra.$and.length ? extra : {}, order)
 })
 
-r.get('/posts/trending', { summary: 'Hashtags used most in posts that everyone can see, over 7 days' }, async () => ({
-  items: await db.many(
-    `SELECT h.tag, count(*) AS posts FROM post_hashtags h JOIN posts p ON p.id = h.post_id
-     WHERE p.created_at > now() - interval '7 days' AND ${VISIBLE} GROUP BY h.tag ORDER BY posts DESC, h.tag LIMIT 12`, [null]),
-}))
+r.get('/posts/trending', { summary: 'Hashtags used most in posts that everyone can see, over 7 days' }, async () => {
+  const recent = await db.distinct('posts', 'id', { $and: [await visibleFilter(null), { created_at: { $gt: new Date(Date.now() - 7 * 24 * HOUR) } }] })
+  const rows = await db.aggregate('post_hashtags', [
+    { $match: { post_id: { $in: recent } } },
+    { $group: { _id: '$tag', posts: { $sum: 1 } } },
+    { $sort: { posts: -1, _id: 1 } }, { $limit: 12 },
+    { $project: { _id: 0, tag: '$_id', posts: 1 } },
+  ])
+  return { items: rows }
+})
 
-r.get('/posts/saved', { summary: 'Posts you saved that you can still see', auth: 'member', query: pageQuery, paginated: true }, ({ user, query }) =>
-  listPosts(user, query, null, 'sv.created_at DESC, p.id', 'JOIN saved_posts sv ON sv.post_id = p.id AND sv.user_id = $1'))
+r.get('/posts/saved', { summary: 'Posts you saved that you can still see', auth: 'member', query: pageQuery, paginated: true }, async ({ user, query }) => {
+  const visible = await visibleFilter(user.id)
+  return paginatePipeline('saved_posts', [
+    { $match: { user_id: user.id } },
+    { $lookup: { from: 'posts', localField: 'post_id', foreignField: 'id', as: 'post' } },
+    { $unwind: '$post' },
+    { $replaceRoot: { newRoot: { $mergeObjects: ['$post', { saved_at: '$created_at' }] } } },
+    { $match: visible },
+    { $sort: { saved_at: -1, id: 1 } },
+  ], query, { map: (rows) => hydratePosts(rows, user.id) })
+})
 
 r.post('/posts', {
   summary: 'Create a text, photo, video or link post, optionally in a club', auth: 'contributor', status: 201,
@@ -122,10 +235,9 @@ r.post('/posts', {
   const postId = await transaction(async (tx) => {
     if (body.is_announcement && !body.club_id) throw badRequest('Only club posts can be announcements.')
     if (body.club_id) {
-      const member = await tx.one(
-        `SELECT m.role, m.permissions FROM fan_club_members m JOIN fan_clubs c ON c.id = m.club_id
-         WHERE m.club_id = $1 AND m.user_id = $2 AND m.status = 'active' AND c.status = 'approved'`, [body.club_id, user.id])
-      if (!member) throw forbidden('Join this club to post in it.')
+      const member = await tx.one('fan_club_members', { club_id: body.club_id, user_id: user.id, status: 'active' })
+      const approved = member && await tx.exists('fan_clubs', { id: body.club_id, status: 'approved' })
+      if (!approved) throw forbidden('Join this club to post in it.')
       if (body.is_announcement && !(member.role === 'admin' && member.permissions.includes('publish'))) throw forbidden('You cannot publish announcements in this club.')
       // Club admins can always post. Everyone else needs a plan that includes posting in clubs.
       if (member.role !== 'admin' && await setting('club_posting_requires_subscription', tx) && !(await currentSubscription(user.id, tx))?.can_post_in_clubs) {
@@ -138,60 +250,74 @@ r.post('/posts', {
     if (hasVideo && media.length > 1) throw badRequest('Add either one video or up to six photos.')
     const kind = hasVideo ? 'video' : media.length ? 'photo' : body.link_url ? 'link' : 'text'
     const status = await initialStatus(tx, `${body.body} ${body.link_url ?? ''}`)
-    const post = await tx.one(
-      `INSERT INTO posts (author_id, club_id, movie_id, celebrity_id, kind, body, link_url, is_announcement, status)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
-      [user.id, body.club_id, body.movie_id, body.celebrity_id, kind, body.body, body.link_url, body.is_announcement, status])
-    for (const [i, m] of media.entries()) await tx.query('INSERT INTO post_media VALUES ($1,$2,$3)', [post.id, m.id, i])
+    const post = await tx.insert('posts', {
+      author_id: user.id, club_id: body.club_id ?? null, movie_id: body.movie_id ?? null, celebrity_id: body.celebrity_id ?? null,
+      kind, body: body.body, link_url: body.link_url ?? null, is_announcement: body.is_announcement, status, moderation_note: null,
+    })
+    for (const [i, m] of media.entries()) await tx.insert('post_media', { post_id: post.id, media_id: m.id, sort_order: i })
     // Telugu vowel signs are combining marks (\p{M}), so hashtags must allow them.
     const tags = [...new Set([...body.body.matchAll(/#([\p{L}\p{M}\p{N}_]{2,50})/gu)].map((m) => m[1].toLowerCase()))].slice(0, 10)
-    for (const tag of tags) await tx.query('INSERT INTO post_hashtags VALUES ($1,$2)', [post.id, tag])
+    for (const tag of tags) await tx.insert('post_hashtags', { post_id: post.id, tag })
     if (status === 'published') await afterPublish(tx, post)
     return post.id
   })
-  return toPost(await db.one(`${POST} WHERE p.id = $2`, [user.id, postId]))
+  const [post] = await hydratePosts([await db.one('posts', { id: postId })], user.id)
+  return post
 })
 
 r.get('/posts/:id', { summary: 'View one post', params: idParams }, async ({ user, params }) => {
-  const row = await db.one(`${POST} WHERE p.id = $2 AND ${VISIBLE}`, [user?.id ?? null, params.id])
-  if (!row) throw notFound('Post')
-  return toPost(row)
+  const [post] = await hydratePosts([await visiblePost(user, params.id)], user?.id ?? null)
+  return post
 })
 
 r.del('/posts/:id', { summary: 'Delete your own post', auth: 'user', params: idParams }, ({ user, params }) => transaction(async (tx) => {
-  const row = await tx.one("UPDATE posts SET status = 'removed', moderation_note = 'Deleted by author' WHERE id = $1 AND author_id = $2 AND status IN ('published','pending') RETURNING id", [params.id, user.id])
+  const row = await tx.change('posts', { id: params.id, author_id: user.id, status: { $in: ['published', 'pending'] } },
+    { $set: { status: 'removed', moderation_note: 'Deleted by author' } })
   if (!row) throw notFound('Post')
-  for (const m of await tx.many('SELECT media_id FROM post_media WHERE post_id = $1', [row.id])) await releaseMedia(tx, m.media_id)
+  for (const m of await tx.find('post_media', { post_id: row.id })) await releaseMedia(tx, m.media_id)
 }))
 
 r.put('/posts/:id/save', { summary: 'Save a post', auth: 'member', params: idParams }, async ({ user, params }) => {
   await visiblePost(user, params.id)
-  await db.query('INSERT INTO saved_posts (user_id, post_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [user.id, params.id])
+  await db.insertIfNew('saved_posts', { user_id: user.id, post_id: params.id }, {})
 })
 r.del('/posts/:id/save', { summary: 'Remove a post from your saved list', auth: 'member', params: idParams }, async ({ user, params }) => {
-  await db.query('DELETE FROM saved_posts WHERE user_id = $1 AND post_id = $2', [user.id, params.id])
+  await db.remove('saved_posts', { user_id: user.id, post_id: params.id })
 })
 
 // ── Comments ──
 const c = api('comments')
 export const commentsRouter = c.router
-const nameOf = async (tx, userId) => (await tx.one('SELECT display_name FROM user_profiles WHERE user_id = $1', [userId])).display_name
+const nameOf = async (tx, userId) => (await tx.one('user_profiles', { user_id: userId })).display_name
 
 c.get('/posts/:id/comments', { summary: 'Comments on a post, or the replies to one comment', params: idParams, query: pageQuery.extend({ parent_id: id.optional() }), paginated: true }, async ({ user, params, query }) => {
   await visiblePost(user, params.id)
-  const f = filters([user?.id ?? null]).add('c.post_id = ?', params.id)
-    .raw("(c.status = 'published' OR (c.status = 'pending' AND c.author_id = $1))")
-    .raw("EXISTS (SELECT 1 FROM users x WHERE x.id = c.author_id AND x.status IN ('active','restricted'))")
-    .raw('NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = $1 AND b.blocked_id = c.author_id) OR (b.blocker_id = c.author_id AND b.blocked_id = $1))')
-  if (query.parent_id) f.add('c.parent_id = ?', query.parent_id)
-  else f.raw('c.parent_id IS NULL')
-  const page = await paginate(
-    `SELECT c.id, c.parent_id, c.body, c.status, c.created_at, c.author_id = $1 AS is_mine, ${AUTHOR('c.author_id')},
-       (SELECT count(*) FROM comments x WHERE x.parent_id = c.id AND x.status = 'published') AS reply_count,
-       (SELECT count(*) FROM reactions x WHERE x.comment_id = c.id) AS reaction_count,
-       (SELECT type FROM reactions x WHERE x.comment_id = c.id AND x.user_id = $1) AS my_reaction
-     FROM comments c ${f.sql} ORDER BY c.created_at, c.id`, f.params, query)
-  return { ...page, items: page.items.map((row) => ({ ...row, author: toAuthor(row.author) })) }
+  const viewerId = user?.id ?? null
+  const hidden = [...await db.distinct('users', 'id', { status: { $nin: VISIBLE_ACCOUNT.status.$in } }), ...await blockedIds(viewerId)]
+  const filter = {
+    post_id: params.id, parent_id: query.parent_id ?? null, author_id: { $nin: hidden },
+    $or: viewerId ? [{ status: 'published' }, { status: 'pending', author_id: viewerId }] : [{ status: 'published' }],
+  }
+  return paginate('comments', filter, query, {
+    sort: { created_at: 1, id: 1 },
+    map: async (rows) => {
+      const ids = rows.map((x) => x.id)
+      const [authors, replies, reactions, mine] = await Promise.all([
+        authorsOf(rows.map((x) => x.author_id)),
+        db.aggregate('comments', [{ $match: { parent_id: { $in: ids }, status: 'published' } }, { $group: { _id: '$parent_id', n: { $sum: 1 } } }]),
+        db.aggregate('reactions', [{ $match: { comment_id: { $in: ids } } }, { $group: { _id: '$comment_id', n: { $sum: 1 } } }]),
+        viewerId ? db.find('reactions', { comment_id: { $in: ids }, user_id: viewerId }) : [],
+      ])
+      const counted = (list) => new Map(list.map((x) => [x._id, x.n]))
+      const replyCount = counted(replies), reactionCount = counted(reactions)
+      const myReaction = new Map(mine.map((x) => [x.comment_id, x.type]))
+      return rows.map((x) => ({
+        id: x.id, parent_id: x.parent_id, body: x.body, status: x.status, created_at: x.created_at, is_mine: x.author_id === viewerId,
+        author: authors.get(x.author_id) ?? null, reply_count: replyCount.get(x.id) ?? 0, reaction_count: reactionCount.get(x.id) ?? 0,
+        my_reaction: myReaction.get(x.id) ?? null,
+      }))
+    },
+  })
 })
 
 c.post('/posts/:id/comments', {
@@ -201,24 +327,26 @@ c.post('/posts/:id/comments', {
   if (post.status !== 'published') throw badRequest('This post is still being reviewed.')
   let parent = null
   if (body.parent_id) {
-    parent = await tx.one("SELECT id, parent_id, author_id FROM comments WHERE id = $1 AND post_id = $2 AND status = 'published'", [body.parent_id, post.id])
+    parent = await tx.one('comments', { id: body.parent_id, post_id: post.id, status: 'published' })
     if (!parent) throw notFound('Comment')
-    if (await tx.one('SELECT 1 FROM blocks WHERE (blocker_id = $1 AND blocked_id = $2) OR (blocker_id = $2 AND blocked_id = $1)', [user.id, parent.author_id])) throw notFound('Comment')
+    if ((await blockedIds(user.id, tx)).includes(parent.author_id)) throw notFound('Comment')
   }
   const status = await initialStatus(tx, body.body)
   // Replies are one level deep, so a reply to a reply joins the same thread.
-  const row = await tx.one('INSERT INTO comments (post_id, parent_id, author_id, body, status) VALUES ($1,$2,$3,$4,$5) RETURNING id, status',
-    [post.id, parent ? parent.parent_id ?? parent.id : null, user.id, body.body, status])
+  const row = await tx.insert('comments', {
+    post_id: post.id, parent_id: parent ? parent.parent_id ?? parent.id : null, author_id: user.id, body: body.body, status, moderation_note: null,
+  })
   if (status === 'published') {
     const data = { name: await nameOf(tx, user.id), postId: post.id }
     if (parent && parent.author_id !== user.id) await notify(tx, parent.author_id, 'reply', data, `reply:${row.id}`)
     if (post.author_id !== user.id && post.author_id !== parent?.author_id) await notify(tx, post.author_id, 'comment', data, `comment:${row.id}`)
   }
-  return row
+  return { id: row.id, status: row.status }
 }))
 
 c.del('/comments/:id', { summary: 'Delete your own comment', auth: 'user', params: idParams }, async ({ user, params }) => {
-  const row = await db.one("UPDATE comments SET status = 'removed', moderation_note = 'Deleted by author' WHERE id = $1 AND author_id = $2 AND status IN ('published','pending') RETURNING id", [params.id, user.id])
+  const row = await db.change('comments', { id: params.id, author_id: user.id, status: { $in: ['published', 'pending'] } },
+    { $set: { status: 'removed', moderation_note: 'Deleted by author' } })
   if (!row) throw notFound('Comment')
 })
 
@@ -231,10 +359,12 @@ export const ANIMATED_REACTIONS = ['blockbuster', 'clap', 'starstruck']
 
 async function reactionPost(user, params) {
   if (params.type === 'post') return visiblePost(user, params.id)
-  const comment = await db.one("SELECT post_id, author_id FROM comments WHERE id = $1 AND status = 'published'", [params.id])
+  const comment = await db.one('comments', { id: params.id, status: 'published' })
   if (!comment) throw notFound('Comment')
   return visiblePost(user, comment.post_id)
 }
+/** A reaction is on a post or a comment. Both fields are stored, so one unique index covers both. */
+const reactionKey = (userId, params) => ({ user_id: userId, post_id: params.type === 'post' ? params.id : null, comment_id: params.type === 'comment' ? params.id : null })
 
 x.put('/reactions/:type/:id', {
   summary: 'Add or change your reaction. Animated reactions need a plan that includes them.', auth: 'contributor', params: target,
@@ -244,58 +374,66 @@ x.put('/reactions/:type/:id', {
     throw forbidden('Animated reactions are for members.', 'SUBSCRIPTION_REQUIRED')
   }
   const post = await reactionPost(user, params)
-  await db.query(`INSERT INTO reactions (user_id, ${params.type}_id, type) VALUES ($1,$2,$3) ON CONFLICT (user_id, ${params.type}_id) DO UPDATE SET type = EXCLUDED.type`,
-    [user.id, params.id, body.reaction])
+  const reactionId = newId()
+  await db.change('reactions', reactionKey(user.id, params),
+    { $set: { type: body.reaction }, $setOnInsert: { _id: reactionId, id: reactionId, created_at: new Date() } }, { upsert: true })
   if (params.type === 'post' && post.author_id !== user.id) {
     await notify(db, post.author_id, 'like', { name: await nameOf(db, user.id), postId: post.id }, `like:${post.id}:${user.id}`)
   }
 })
 x.del('/reactions/:type/:id', { summary: 'Remove your reaction', auth: 'member', params: target }, async ({ user, params }) => {
-  await db.query(`DELETE FROM reactions WHERE user_id = $1 AND ${params.type}_id = $2`, [user.id, params.id])
+  await db.remove('reactions', reactionKey(user.id, params))
 })
 
 // ── Follows and blocks ──
 const w = api('follows')
 export const followsRouter = w.router
 
+/** Locks two accounts in a fixed order, so a follow and a block cannot cross over. */
+async function lockPair(tx, a, b) {
+  for (const userId of [a, b].sort()) await lockUser(tx, userId)
+}
+
 w.put('/follows/:id', { summary: 'Follow a member, or ask to follow a private account', auth: 'contributor', params: idParams }, ({ user, params }) => transaction(async (tx) => {
   if (params.id === user.id) throw badRequest('You cannot follow yourself.')
-  // Locking both accounts in a fixed order stops a follow and a block from crossing over.
-  await tx.query('SELECT id FROM users WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [[user.id, params.id]])
-  const other = await tx.one(
-    `SELECT p.is_private FROM users u JOIN user_profiles p ON p.user_id = u.id WHERE u.id = $1 AND u.status IN ('active','restricted') AND u.onboarded_at IS NOT NULL
-       AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = $1 AND b.blocked_id = $2) OR (b.blocker_id = $2 AND b.blocked_id = $1))`, [params.id, user.id])
-  if (!other) throw notFound('Profile')
-  const status = other.is_private ? 'pending' : 'accepted'
-  const row = await tx.one('INSERT INTO follows VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING status', [user.id, params.id, status])
-  if (row) await notify(tx, params.id, status === 'pending' ? 'follow_request' : 'follow', { name: await nameOf(tx, user.id), userId: user.id }, `follow:${user.id}:${status}`)
-  return row ?? tx.one('SELECT status FROM follows WHERE follower_id = $1 AND followee_id = $2', [user.id, params.id])
+  await lockPair(tx, user.id, params.id)
+  const other = await tx.one('users', { id: params.id, ...VISIBLE_ACCOUNT })
+  if (!other || (await blockedIds(user.id, tx)).includes(params.id)) throw notFound('Profile')
+  const profile = await tx.one('user_profiles', { user_id: params.id })
+  const status = profile.is_private ? 'pending' : 'accepted'
+  const row = await tx.insertIfNew('follows', { follower_id: user.id, followee_id: params.id }, { status })
+  if (row) {
+    await notify(tx, params.id, status === 'pending' ? 'follow_request' : 'follow', { name: await nameOf(tx, user.id), userId: user.id }, `follow:${user.id}:${status}`)
+    return { status }
+  }
+  return { status: (await tx.one('follows', { follower_id: user.id, followee_id: params.id })).status }
 }))
 w.del('/follows/:id', { summary: 'Unfollow a member or cancel your request', auth: 'member', params: idParams }, async ({ user, params }) => {
-  await db.query('DELETE FROM follows WHERE follower_id = $1 AND followee_id = $2', [user.id, params.id])
+  await db.remove('follows', { follower_id: user.id, followee_id: params.id })
 })
-w.get('/follows/requests', { summary: 'People waiting to follow you', auth: 'member', query: pageQuery, paginated: true }, async ({ user, query }) => {
-  const page = await paginate(`SELECT ${AUTHOR('f.follower_id')} FROM follows f WHERE f.followee_id = $1 AND f.status = 'pending' ORDER BY f.created_at, f.follower_id`, [user.id], query)
-  return { ...page, items: page.items.map((row) => toAuthor(row.author)) }
-})
+w.get('/follows/requests', { summary: 'People waiting to follow you', auth: 'member', query: pageQuery, paginated: true }, ({ user, query }) =>
+  paginate('follows', { followee_id: user.id, status: 'pending' }, query, {
+    sort: { created_at: 1, follower_id: 1 },
+    map: async (rows) => { const a = await authorsOf(rows.map((f) => f.follower_id)); return rows.map((f) => a.get(f.follower_id)).filter(Boolean) },
+  }))
 w.post('/follows/requests/:id', { summary: 'Accept or decline a follow request', auth: 'member', params: idParams, body: z.object({ accept: z.boolean() }) }, ({ user, params, body }) => transaction(async (tx) => {
-  const row = await tx.one(body.accept
-    ? "UPDATE follows SET status = 'accepted' WHERE follower_id = $1 AND followee_id = $2 AND status = 'pending' RETURNING status"
-    : "DELETE FROM follows WHERE follower_id = $1 AND followee_id = $2 AND status = 'pending' RETURNING status", [params.id, user.id])
-  if (!row) throw notFound('Follow request')
+  const key = { follower_id: params.id, followee_id: user.id, status: 'pending' }
+  const done = body.accept ? await tx.change('follows', key, { $set: { status: 'accepted' } }) : await tx.remove('follows', key)
+  if (!done) throw notFound('Follow request')
   if (body.accept) await notify(tx, params.id, 'follow_accepted', { name: await nameOf(tx, user.id), userId: user.id }, `follow_accepted:${user.id}`)
 }))
 
-w.get('/follows/blocked', { summary: 'Accounts you blocked', auth: 'user', query: pageQuery, paginated: true }, async ({ user, query }) => {
-  const page = await paginate(`SELECT ${AUTHOR('b.blocked_id')} FROM blocks b WHERE b.blocker_id = $1 ORDER BY b.created_at DESC, b.blocked_id`, [user.id], query)
-  return { ...page, items: page.items.map((row) => toAuthor(row.author)) }
-})
+w.get('/follows/blocked', { summary: 'Accounts you blocked', auth: 'user', query: pageQuery, paginated: true }, ({ user, query }) =>
+  paginate('blocks', { blocker_id: user.id }, query, {
+    sort: { created_at: -1, blocked_id: 1 },
+    map: async (rows) => { const a = await authorsOf(rows.map((b) => b.blocked_id)); return rows.map((b) => a.get(b.blocked_id)).filter(Boolean) },
+  }))
 w.put('/follows/blocked/:id', { summary: 'Block an account. This also removes follows in both directions.', auth: 'user', params: idParams }, ({ user, params }) => transaction(async (tx) => {
   if (params.id === user.id) throw badRequest('You cannot block yourself.')
-  await tx.query('SELECT id FROM users WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [[user.id, params.id]])
-  await tx.query('INSERT INTO blocks (blocker_id, blocked_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [user.id, params.id])
-  await tx.query('DELETE FROM follows WHERE (follower_id = $1 AND followee_id = $2) OR (follower_id = $2 AND followee_id = $1)', [user.id, params.id])
+  await lockPair(tx, user.id, params.id)
+  await tx.insertIfNew('blocks', { blocker_id: user.id, blocked_id: params.id }, {})
+  await tx.removeMany('follows', { $or: [{ follower_id: user.id, followee_id: params.id }, { follower_id: params.id, followee_id: user.id }] })
 }))
 w.del('/follows/blocked/:id', { summary: 'Unblock an account', auth: 'user', params: idParams }, async ({ user, params }) => {
-  await db.query('DELETE FROM blocks WHERE blocker_id = $1 AND blocked_id = $2', [user.id, params.id])
+  await db.remove('blocks', { blocker_id: user.id, blocked_id: params.id })
 })

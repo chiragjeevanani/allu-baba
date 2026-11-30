@@ -87,19 +87,24 @@ export async function notify(tx, userIds, type, data, eventKey) {
   if (!ids.length) return
   const [category, en, enBody, te, teBody] = T[type]
   const fill = (s, lang) => s.replace(/\{(\w+)\}/g, (_, k) => word(data[k], lang)).slice(0, 300)
-  await tx.query(
-    `INSERT INTO notifications (user_id, category, type, title, body, data, event_key, in_app, push_status, push_next_at)
-     SELECT u.id, $2, $3, CASE WHEN p.preferred_language = 'te' THEN $4 ELSE $5 END, CASE WHEN p.preferred_language = 'te' THEN $6 ELSE $7 END,
-       $8::jsonb, $9, $10::boolean OR COALESCE(np.in_app, true),
-       CASE WHEN q.push THEN 'queued' ELSE 'skipped' END, CASE WHEN q.push THEN now() END
-     FROM users u JOIN user_profiles p ON p.user_id = u.id
-     LEFT JOIN notification_preferences np ON np.user_id = u.id AND np.category = $2
-     CROSS JOIN LATERAL (SELECT ($10::boolean OR COALESCE(np.push, true)) AND $11::boolean
-       AND EXISTS (SELECT 1 FROM device_tokens d WHERE d.user_id = u.id) AS push) q
-     WHERE u.id = ANY($1::uuid[]) AND u.status IN ('active','restricted')
-       AND ($10::boolean OR COALESCE(np.in_app, true) OR q.push)
-     ON CONFLICT (user_id, event_key) DO NOTHING`,
-    [ids, category, type, fill(te, 'te'), fill(en, 'en'), fill(teBody, 'te'), fill(enBody, 'en'), JSON.stringify({ ...data, type }), eventKey, CATEGORIES[category].essential, config.pushEnabled])
+  const essential = CATEGORIES[category].essential
+  const users = await tx.find('users', { id: { $in: ids }, status: { $in: ['active', 'restricted'] } }, { projection: { id: 1 } })
+  for (const { id: userId } of users) {
+    const [profile, prefs, device] = await Promise.all([
+      tx.one('user_profiles', { user_id: userId }, { projection: { preferred_language: 1 } }),
+      tx.one('notification_preferences', { user_id: userId, category }),
+      config.pushEnabled ? tx.exists('device_tokens', { user_id: userId }) : false,
+    ])
+    const inApp = essential || (prefs?.in_app ?? true)
+    const push = (essential || (prefs?.push ?? true)) && config.pushEnabled && device
+    if (!inApp && !push) continue
+    const telugu = profile?.preferred_language === 'te'
+    await tx.insertIfNew('notifications', { user_id: userId, event_key: eventKey }, {
+      category, type, title: telugu ? fill(te, 'te') : fill(en, 'en'), body: telugu ? fill(teBody, 'te') : fill(enBody, 'en'),
+      data: { ...data, type }, in_app: inApp, read_at: null,
+      push_status: push ? 'queued' : 'skipped', push_attempts: 0, push_next_at: push ? new Date() : null, push_error: null,
+    })
+  }
 }
 
 const MAX_ATTEMPTS = 5
@@ -107,24 +112,23 @@ const MAX_ATTEMPTS = 5
 /** Sends queued pushes, retrying temporary failures with increasing delays. Run by the scheduler. */
 export async function deliverPushes() {
   if (!config.pushEnabled) return
-  // Moving push_next_at forward claims each row, so two servers never send the same push.
-  const due = await db.many(
-    `UPDATE notifications SET push_attempts = push_attempts + 1, push_next_at = now() + interval '2 minutes' * power(2, push_attempts)
-     WHERE id IN (SELECT id FROM notifications WHERE push_status = 'queued' AND push_next_at <= now()
-                  ORDER BY push_next_at LIMIT 100 FOR UPDATE SKIP LOCKED)
-     RETURNING id, user_id, title, body, data, push_attempts`)
-  for (const n of due) {
-    const devices = await db.many('SELECT token FROM device_tokens WHERE user_id = $1', [n.user_id])
+  const waiting = await db.find('notifications', { push_status: 'queued', push_next_at: { $lte: new Date() } }, { sort: { push_next_at: 1 }, limit: 100 })
+  for (const queued of waiting) {
+    // Moving push_next_at forward claims the notification, so two servers never send the same push.
+    const n = await db.change('notifications', { id: queued.id, push_status: 'queued', push_attempts: queued.push_attempts }, {
+      $inc: { push_attempts: 1 }, $set: { push_next_at: new Date(Date.now() + 120_000 * 2 ** queued.push_attempts) },
+    })
+    if (!n) continue
+    const devices = await db.find('device_tokens', { user_id: n.user_id })
     const results = await Promise.allSettled(devices.map(async ({ token }) => {
       const result = await sendPush(token, { title: n.title, body: n.body, data: { ...n.data, notificationId: n.id } })
-      if (result === 'invalid_token') await db.query('DELETE FROM device_tokens WHERE token = $1', [token])
+      if (result === 'invalid_token') await db.remove('device_tokens', { token })
       return result
     }))
     const sent = results.some((r) => r.status === 'fulfilled' && r.value === 'sent')
     const retryable = results.find((r) => r.status === 'rejected')
     const status = sent ? 'sent' : retryable && n.push_attempts < MAX_ATTEMPTS ? 'queued' : 'failed'
-    await db.query('UPDATE notifications SET push_status = $2, push_error = $3 WHERE id = $1',
-      [n.id, status, sent ? null : retryable?.reason.code ?? 'NO_VALID_DEVICE'])
+    await db.update('notifications', { id: n.id }, { $set: { push_status: status, push_error: sent ? null : retryable?.reason.code ?? 'NO_VALID_DEVICE' } })
     if (status === 'failed') log('warn', 'push delivery failed', { notificationId: n.id })
   }
 }

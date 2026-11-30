@@ -1,15 +1,21 @@
 import { XMLParser } from 'fast-xml-parser'
 import { z } from 'zod'
-import { db, transaction } from '../db/index.js'
+import { db, isDuplicate, lock, transaction } from '../db/index.js'
 import { notify } from '../lib/notify.js'
 import { api } from '../lib/route.js'
 import { can } from '../lib/permissions.js'
-import { ApiError, assertAllowedUrl, audit, badRequest, conflict, filters, forbidden, httpsUrl, id, idParams, like, log, notFound, pageQuery, paginate, reasonBody, setting, text, urlAllowed } from '../lib/util.js'
+import { VISIBLE_ACCOUNT } from '../lib/people.js'
+import {
+  ApiError, assertAllowedUrl, audit, badRequest, byId, conflict, forbidden, httpsUrl, id, idParams, like, log, notFound, pageQuery, paginate, paginatePipeline,
+  reasonBody, setting, text, todayIST, urlAllowed, where,
+} from '../lib/util.js'
+import { namesOf } from './moderation.js'
 
 // ───────────── Jobs ─────────────
 const j = api('jobs')
 export const jobsRouter = j.router
-export const TODAY = "(now() AT TIME ZONE 'Asia/Kolkata')::date" // deadlines are Indian calendar days
+/** Adds days to a YYYY-MM-DD date. Deadlines are Indian calendar days. */
+const addDays = (date, days) => new Date(new Date(`${date}T00:00:00Z`).getTime() + days * 86_400_000).toISOString().slice(0, 10)
 
 const jobBody = z.object({
   category_id: id, title: text(120, 5), organisation: text(120, 2), description: text(4000, 30), location: text(120, 2),
@@ -19,13 +25,14 @@ const jobBody = z.object({
   const ok = { email: z.email(), phone: z.string().regex(/^\+?[\d\s-]{10,16}$/), url: httpsUrl }[b.apply_method].safeParse(b.apply_value).success
   if (!ok) ctx.addIssue({ code: 'custom', path: ['apply_value'], message: `Enter a valid ${b.apply_method === 'url' ? 'https link' : b.apply_method}` })
 })
+const exact = (value) => ({ $regex: `^${value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' })
 
 /** Rule-based warnings for reviewers. They never approve or reject anything. */
 async function riskFlags(tx, job, jobId = null) {
   const all = `${job.title} ${job.description} ${job.eligibility} ${job.compensation}`.toLowerCase()
-  const duplicate = await tx.one(
-    `SELECT 1 FROM jobs WHERE status NOT IN ('rejected','closed','expired') AND lower(title) = lower($1) AND lower(organisation) = lower($2) AND ($3::uuid IS NULL OR id <> $3) LIMIT 1`,
-    [job.title, job.organisation, jobId])
+  const duplicate = await tx.exists('jobs', {
+    status: { $nin: ['rejected', 'closed', 'expired'] }, title: exact(job.title), organisation: exact(job.organisation), ...(jobId && { id: { $ne: jobId } }),
+  })
   return [
     /(registration|processing|security|audition|portfolio)\s*(fee|deposit|charge)|pay\s+(rs|₹|inr)|ఫీజు|డిపాజిట్/.test(all) && 'asks_for_money',
     /guaranteed\s+(role|job|selection)|100%\s*(selection|job)/.test(all) && 'unrealistic_promise',
@@ -35,82 +42,101 @@ async function riskFlags(tx, job, jobId = null) {
   ].filter(Boolean)
 }
 async function checkJob(tx, body) {
-  if (!(await tx.one('SELECT 1 FROM job_categories WHERE id = $1 AND is_active', [body.category_id]))) throw badRequest('Choose a job category from the list.')
-  if (!(await tx.one(`SELECT 1 WHERE $1::date BETWEEN ${TODAY} AND ${TODAY} + 180`, [body.deadline]))) throw badRequest('Choose a deadline within the next 180 days.')
+  if (!(await tx.exists('job_categories', { id: body.category_id, is_active: true }))) throw badRequest('Choose a job category from the list.')
+  const today = todayIST()
+  if (body.deadline < today || body.deadline > addDays(today, 180)) throw badRequest('Choose a deadline within the next 180 days.')
   const words = await setting('blocked_words', tx)
   const all = Object.values(body).join(' ').toLowerCase()
   if (words.some((w) => w.trim() && all.includes(w.trim().toLowerCase()))) throw badRequest('This listing contains words that are not allowed.', 'PROHIBITED_CONTENT')
 }
 const JOB_FIELDS = ['category_id', 'title', 'organisation', 'description', 'location', 'experience', 'eligibility', 'compensation', 'apply_method', 'apply_value', 'deadline']
-const JOB = `SELECT j.*, c.name AS category, c.name_te AS category_te FROM jobs j JOIN job_categories c ON c.id = j.category_id`
+const jobFields = (body) => Object.fromEntries(JOB_FIELDS.map((k) => [k, body[k]]))
+/** Jobs with their category names. */
+async function withCategory(rows) {
+  const categories = await byId('job_categories', rows.map((x) => x.category_id))
+  return rows.map((x) => ({ ...x, category: categories.get(x.category_id)?.name, category_te: categories.get(x.category_id)?.name_te }))
+}
 const publicJob = ({ risk_flags: _f, reviewed_by: _b, submitted_by: _s, review_reason: _r, ...job }) => job
-const LIVE = `j.status = 'approved' AND j.deadline >= ${TODAY} AND EXISTS (SELECT 1 FROM users u WHERE u.id = j.submitted_by AND u.status <> 'suspended')`
+/** Approved, in date, and posted by someone who is not suspended. */
+const liveJobs = async () => ({ status: 'approved', deadline: { $gte: todayIST() }, submitted_by: { $nin: await db.distinct('users', 'id', { status: 'suspended' }) } })
 
-j.get('/jobs/categories', { summary: 'Job categories' }, async () => ({ items: await db.many('SELECT id, name, name_te FROM job_categories WHERE is_active ORDER BY name') }))
+j.get('/jobs/categories', { summary: 'Job categories' }, async () => ({
+  items: (await db.find('job_categories', { is_active: true }, { sort: { name: 1 } })).map((c) => ({ id: c.id, name: c.name, name_te: c.name_te })),
+}))
 
 j.get('/jobs', { summary: 'Open jobs that have been approved', query: pageQuery.extend({ q: text(80, 0).optional(), category_id: id.optional(), location: text(80, 0).optional() }), paginated: true }, async ({ query }) => {
-  const f = filters().raw(LIVE).add('(j.title ILIKE ? OR j.organisation ILIKE ?)', like(query.q)).add('j.category_id = ?', query.category_id).add('j.location ILIKE ?', like(query.location))
-  const page = await paginate(`${JOB} ${f.sql} ORDER BY j.reviewed_at DESC, j.id`, f.params, query)
-  return { ...page, items: page.items.map(publicJob) }
+  const q = like(query.q)
+  const match = { ...await liveJobs(), ...where({ category_id: query.category_id, location: like(query.location) }), ...(q && { $or: [{ title: q }, { organisation: q }] }) }
+  return paginate('jobs', match, query, { sort: { reviewed_at: -1, id: 1 }, map: async (rows) => (await withCategory(rows)).map(publicJob) })
 })
-j.get('/jobs/mine', { summary: 'Jobs you submitted, with review notes', auth: 'member', query: pageQuery, paginated: true }, async ({ user, query }) => {
-  const page = await paginate(`${JOB} WHERE j.submitted_by = $1 ORDER BY j.created_at DESC, j.id`, [user.id], query)
-  return { ...page, items: page.items.map((job) => ({ ...publicJob(job), review_reason: job.review_reason })) }
-})
+j.get('/jobs/mine', { summary: 'Jobs you submitted, with review notes', auth: 'member', query: pageQuery, paginated: true }, ({ user, query }) =>
+  paginate('jobs', { submitted_by: user.id }, query, { map: async (rows) => (await withCategory(rows)).map((job) => ({ ...publicJob(job), review_reason: job.review_reason })) }))
 j.get('/jobs/:id', { summary: 'View a job', params: idParams }, async ({ user, params }) => {
-  const row = await db.one(`${JOB} WHERE j.id = $2 AND (j.submitted_by = $1 OR (${LIVE}))`, [user?.id ?? null, params.id])
-  if (!row) throw notFound('Job')
+  const found = await db.one('jobs', { id: params.id, $or: [{ submitted_by: user?.id ?? null }, await liveJobs()] })
+  if (!found) throw notFound('Job')
+  const [row] = await withCategory([found])
   const mine = row.submitted_by === user?.id
   return { ...publicJob(row), is_mine: mine, ...(mine && { review_reason: row.review_reason }) }
 })
 j.post('/jobs', { summary: 'Submit a job for Super Admin review', auth: 'contributor', limit: 'strict', status: 201, body: jobBody }, ({ user, body }) => transaction(async (tx) => {
   if (!(await setting('job_submissions_enabled', tx))) throw forbidden('Job submissions are closed right now.')
-  const { today } = await tx.one("SELECT count(*) AS today FROM jobs WHERE submitted_by = $1 AND created_at > now() - interval '1 day'", [user.id])
+  const today = await tx.count('jobs', { submitted_by: user.id, created_at: { $gt: new Date(Date.now() - 86_400_000) } })
   if (today >= 5) throw new ApiError(429, 'JOB_LIMIT', 'You can submit up to 5 jobs a day.')
   await checkJob(tx, body)
-  return tx.one(`INSERT INTO jobs (${JOB_FIELDS.join(', ')}, submitted_by, risk_flags) VALUES (${JOB_FIELDS.map((_, i) => `$${i + 1}`).join(', ')}, $12, $13) RETURNING id, status`,
-    [...JOB_FIELDS.map((k) => body[k]), user.id, await riskFlags(tx, body)])
+  const row = await tx.insert('jobs', {
+    ...jobFields(body), submitted_by: user.id, risk_flags: await riskFlags(tx, body), status: 'pending', review_reason: null, reviewed_by: null, reviewed_at: null,
+  })
+  return { id: row.id, status: row.status }
 }))
 j.put('/jobs/:id', { summary: 'Edit a job that is waiting for review or needs changes. It goes back to review.', auth: 'contributor', params: idParams, body: jobBody }, ({ user, params, body }) => transaction(async (tx) => {
   await checkJob(tx, body)
-  const row = await tx.one(
-    `UPDATE jobs SET ${JOB_FIELDS.map((k, i) => `${k} = $${i + 1}`).join(', ')}, risk_flags = $12, status = 'pending'
-     WHERE id = $13 AND submitted_by = $14 AND status IN ('pending','correction_requested') RETURNING id, status`,
-    [...JOB_FIELDS.map((k) => body[k]), await riskFlags(tx, body, params.id), params.id, user.id])
+  const row = await tx.change('jobs', { id: params.id, submitted_by: user.id, status: { $in: ['pending', 'correction_requested'] } },
+    { $set: { ...jobFields(body), risk_flags: await riskFlags(tx, body, params.id), status: 'pending' } })
   if (!row) throw conflict('This job can no longer be edited.')
-  return row
+  return { id: row.id, status: row.status }
 }))
 j.post('/jobs/:id/close', { summary: 'Close your own job', auth: 'member', params: idParams }, async ({ user, params }) => {
-  const row = await db.one("UPDATE jobs SET status = 'closed' WHERE id = $1 AND submitted_by = $2 AND status IN ('pending','correction_requested','approved') RETURNING id, status", [params.id, user.id])
+  const row = await db.change('jobs', { id: params.id, submitted_by: user.id, status: { $in: ['pending', 'correction_requested', 'approved'] } }, { $set: { status: 'closed' } })
   if (!row) throw conflict('This job is already closed.')
-  return row
+  return { id: row.id, status: row.status }
 })
 
 const ja = api('admin')
 export const publishingAdminRouter = ja.router
 
 ja.get('/admin/jobs', { summary: 'List jobs, their warnings and open report counts', permission: 'jobs', query: pageQuery.extend({ status: text(30, 0).optional(), q: text(80, 0).optional() }), paginated: true }, ({ query }) => {
-  const f = filters().add('j.status = ?', query.status).add('(j.title ILIKE ? OR j.organisation ILIKE ?)', like(query.q))
-  return paginate(
-    `SELECT j.*, c.name AS category, p.display_name AS submitter, (SELECT count(*) FROM reports x WHERE x.target_type = 'job' AND x.target_id = j.id AND x.status <> 'resolved') AS open_reports
-     FROM jobs j JOIN job_categories c ON c.id = j.category_id JOIN user_profiles p ON p.user_id = j.submitted_by ${f.sql}
-     ORDER BY (j.status = 'pending') DESC, j.created_at DESC, j.id`, f.params, query)
+  const q = like(query.q)
+  return paginatePipeline('jobs', [
+    { $match: { ...where({ status: query.status }), ...(q && { $or: [{ title: q }, { organisation: q }] }) } },
+    { $addFields: { waiting: { $cond: [{ $eq: ['$status', 'pending'] }, 1, 0] } } },
+    { $sort: { waiting: -1, created_at: -1, id: 1 } },
+    { $project: { waiting: 0 } },
+  ], query, {
+    map: async (rows) => {
+      const [shaped, names] = await Promise.all([withCategory(rows), namesOf(rows.map((x) => x.submitted_by))])
+      return Promise.all(shaped.map(async (x) => ({
+        ...x, category_te: undefined, submitter: names.get(x.submitted_by),
+        open_reports: await db.count('reports', { target_type: 'job', target_id: x.id, status: { $ne: 'resolved' } }),
+      })))
+    },
+  })
 })
 ja.post('/admin/jobs/:id/decision', {
   summary: 'Approve, reject, ask for changes, close or expire a job', permission: 'jobs',
   params: idParams, body: reasonBody.extend({ status: z.enum(['approved', 'rejected', 'correction_requested', 'closed', 'expired']) }),
 }, ({ req, user, params, body }) => transaction(async (tx) => {
-  const job = await tx.one(`SELECT *, deadline >= ${TODAY} AS in_date FROM jobs WHERE id = $1 FOR UPDATE`, [params.id])
+  await lock(tx, `job:${params.id}`)
+  const job = await tx.one('jobs', { id: params.id })
   if (!job) throw notFound('Job')
   const allowed = { pending: ['approved', 'rejected', 'correction_requested'], correction_requested: ['rejected'], approved: ['closed', 'expired', 'rejected'] }[job.status] ?? []
   if (!allowed.includes(body.status)) throw conflict(`A job that is ${job.status} cannot be changed to ${body.status}.`)
-  if (body.status === 'approved' && !job.in_date) throw conflict('The deadline has passed. Ask the submitter to change it.')
-  await tx.query('UPDATE jobs SET status = $2, review_reason = $3, reviewed_by = $4, reviewed_at = now() WHERE id = $1', [job.id, body.status, body.reason, user.id])
+  if (body.status === 'approved' && job.deadline < todayIST()) throw conflict('The deadline has passed. Ask the submitter to change it.')
+  await tx.update('jobs', { id: job.id }, { $set: { status: body.status, review_reason: body.reason, reviewed_by: user.id, reviewed_at: new Date() } })
   const type = body.status === 'expired' ? 'job_closed' : `job_${body.status}`
   await notify(tx, job.submitted_by, type, { job: job.title, jobId: job.id, reason: body.reason }, `job:${job.id}:${body.status}:${job.updated_at.getTime()}`)
   if (body.status === 'approved') {
-    const matches = await tx.many('SELECT user_id FROM user_job_interests WHERE category_id = $1 AND user_id <> $2', [job.category_id, job.submitted_by])
-    await notify(tx, matches.map((m) => m.user_id), 'job_match', { job: job.title, jobId: job.id }, `job_match:${job.id}`)
+    const matches = await tx.distinct('user_job_interests', 'user_id', { category_id: job.category_id, user_id: { $ne: job.submitted_by } })
+    await notify(tx, matches, 'job_match', { job: job.title, jobId: job.id }, `job_match:${job.id}`)
   }
   await audit(tx, req, `job.${body.status}`, 'job', job.id, body.reason)
   return { status: body.status }
@@ -120,24 +146,35 @@ ja.post('/admin/jobs/:id/decision', {
 const n = api('news')
 export const newsRouter = n.router
 const CATEGORY = z.enum(['announcement', 'update', 'trailer', 'release_date', 'box_office', 'celebrity', 'industry', 'ott'])
-const NEWS = `SELECT a.id, a.title, a.title_te, a.summary, a.summary_te, a.category, a.source_url, a.is_featured, a.published_at, a.corrected_at,
-  COALESCE(s.name, 'ALLU BABA') AS publisher FROM news_articles a LEFT JOIN news_sources s ON s.id = a.source_id`
+
+/** Published news as the apps show it. News with no source was written by the ALLU BABA team. */
+async function toNews(rows) {
+  const sources = await byId('news_sources', rows.map((a) => a.source_id))
+  return rows.map((a) => ({
+    id: a.id, title: a.title, title_te: a.title_te, summary: a.summary, summary_te: a.summary_te, category: a.category, source_url: a.source_url ?? null,
+    is_featured: a.is_featured, published_at: a.published_at, corrected_at: a.corrected_at ?? null, publisher: sources.get(a.source_id)?.name ?? 'ALLU BABA',
+  }))
+}
 
 n.get('/news', { summary: 'Published news summaries, each with its publisher and original link', query: pageQuery.extend({ q: text(80, 0).optional(), category: CATEGORY.optional() }), paginated: true }, ({ query }) => {
-  const f = filters().raw("a.status = 'published'").add('(a.title ILIKE ? OR a.title_te ILIKE ?)', like(query.q)).add('a.category = ?', query.category)
-  return paginate(`${NEWS} ${f.sql} ORDER BY a.is_featured DESC, a.published_at DESC, a.id`, f.params, query)
+  const q = like(query.q)
+  return paginate('news_articles', { status: 'published', ...where({ category: query.category }), ...(q && { $or: [{ title: q }, { title_te: q }] }) }, query, {
+    sort: { is_featured: -1, published_at: -1, id: 1 }, map: toNews,
+  })
 })
 n.get('/news/:id', { summary: 'View one news summary', params: idParams }, async ({ params }) => {
-  const row = await db.one(`${NEWS} WHERE a.id = $1 AND a.status = 'published'`, [params.id])
+  const row = await db.one('news_articles', { id: params.id, status: 'published' })
   if (!row) throw notFound('News item')
-  return row
+  return (await toNews([row]))[0]
 })
 
 const tokens = (s) => new Set(s.toLowerCase().match(/[\p{L}\p{M}\p{N}]{3,}/gu) ?? [])
 /** Finds a recent article whose title shares at least 60% of its words. */
 async function findDuplicate(tx, title, excludeId = null) {
   const mine = tokens(title)
-  const recent = await tx.many("SELECT id, title FROM news_articles WHERE created_at > now() - interval '14 days' AND status NOT IN ('rejected','removed') AND ($1::uuid IS NULL OR id <> $1) ORDER BY created_at DESC LIMIT 500", [excludeId])
+  const recent = await tx.find('news_articles', {
+    created_at: { $gt: new Date(Date.now() - 14 * 86_400_000) }, status: { $nin: ['rejected', 'removed'] }, ...(excludeId && { id: { $ne: excludeId } }),
+  }, { sort: { created_at: -1 }, limit: 500, projection: { id: 1, title: 1 } })
   return recent.find((a) => {
     const theirs = tokens(a.title)
     const shared = [...mine].filter((w) => theirs.has(w)).length
@@ -155,13 +192,14 @@ async function checkArticle(tx, body) {
 
 async function checkSource(tx, sourceId, url) {
   if (!sourceId) return
-  const source = await tx.one('SELECT * FROM news_sources WHERE id = $1 AND is_active', [sourceId])
+  const source = await tx.one('news_sources', { id: sourceId, is_active: true })
   if (!source) throw badRequest('Choose an approved news source.', 'SOURCE_NOT_APPROVED')
   assertAllowedUrl(url, source.domains, 'The original article')
 }
-const history = (tx, req, article, action, reason = '') => tx.query(
-  'INSERT INTO news_review_history (article_id, actor_id, action, reason, snapshot) VALUES ($1,$2,$3,$4,$5)',
-  [article.id, req.user.id, action, reason, JSON.stringify({ title: article.title, title_te: article.title_te, summary: article.summary, summary_te: article.summary_te, status: article.status, source_url: article.source_url })])
+const history = (tx, req, article, action, reason = '') => tx.insert('news_review_history', {
+  article_id: article.id, actor_id: req.user.id, action, reason,
+  snapshot: { title: article.title, title_te: article.title_te, summary: article.summary, summary_te: article.summary_te, status: article.status, source_url: article.source_url ?? null },
+})
 
 const articleBody = z.object({
   // Leave both empty for news written by the ALLU BABA team.
@@ -169,31 +207,51 @@ const articleBody = z.object({
   summary: text(5000, 0).default(''), summary_te: text(5000, 0).default(''), category: CATEGORY, is_featured: z.boolean().default(false),
 })
 const ARTICLE_FIELDS = Object.keys(articleBody.shape)
+const articleFields = (body) => Object.fromEntries(ARTICLE_FIELDS.map((k) => [k, body[k]]))
 
-ja.get('/admin/news', { summary: 'List news items of any status', permission: 'news', query: pageQuery.extend({ status: text(20, 0).optional(), q: text(80, 0).optional() }), paginated: true }, ({ query }) => {
-  const f = filters().add('a.status = ?', query.status).add('a.title ILIKE ?', like(query.q))
-  return paginate(
-    `SELECT a.*, COALESCE(s.name, 'ALLU BABA') AS publisher, d.title AS duplicate_title, p.display_name AS author FROM news_articles a LEFT JOIN news_sources s ON s.id = a.source_id
-     LEFT JOIN news_articles d ON d.id = a.duplicate_of LEFT JOIN user_profiles p ON p.user_id = a.created_by ${f.sql}
-     ORDER BY (a.status = 'pending_review') DESC, a.created_at DESC, a.id`, f.params, query)
+ja.get('/admin/news', { summary: 'List news items of any status', permission: 'news', query: pageQuery.extend({ status: text(20, 0).optional(), q: text(80, 0).optional() }), paginated: true }, ({ query }) =>
+  paginatePipeline('news_articles', [
+    { $match: where({ status: query.status, title: like(query.q) }) },
+    { $addFields: { waiting: { $cond: [{ $eq: ['$status', 'pending_review'] }, 1, 0] } } },
+    { $sort: { waiting: -1, created_at: -1, id: 1 } },
+    { $project: { waiting: 0 } },
+  ], query, {
+    map: async (rows) => {
+      const [sources, duplicates, names] = await Promise.all([
+        byId('news_sources', rows.map((a) => a.source_id)), byId('news_articles', rows.map((a) => a.duplicate_of)), namesOf(rows.map((a) => a.created_by)),
+      ])
+      return rows.map((a) => ({
+        ...a, publisher: sources.get(a.source_id)?.name ?? 'ALLU BABA', duplicate_title: duplicates.get(a.duplicate_of)?.title ?? null, author: names.get(a.created_by) ?? null,
+      }))
+    },
+  }))
+ja.get('/admin/news/:id/history', { summary: 'Review history for a news item', permission: 'news', params: idParams }, async ({ params }) => {
+  const rows = await db.find('news_review_history', { article_id: params.id }, { sort: { created_at: -1 } })
+  const names = await namesOf(rows.map((h) => h.actor_id))
+  return { items: rows.map((h) => ({ ...h, actor: names.get(h.actor_id) ?? null })) }
 })
-ja.get('/admin/news/:id/history', { summary: 'Review history for a news item', permission: 'news', params: idParams }, async ({ params }) => ({
-  items: await db.many('SELECT h.*, p.display_name AS actor FROM news_review_history h LEFT JOIN user_profiles p ON p.user_id = h.actor_id WHERE h.article_id = $1 ORDER BY h.created_at DESC', [params.id]),
-}))
-ja.post('/admin/news', { summary: 'Draft a news summary from an approved source', permission: 'news', status: 201, body: articleBody }, ({ req, user, body }) => transaction(async (tx) => {
-  await checkArticle(tx, body)
-  if (body.source_url && await tx.one('SELECT 1 FROM news_articles WHERE source_url = $1', [body.source_url])) throw conflict('This article has already been added.', 'DUPLICATE_NEWS')
-  const row = await tx.one(
-    `INSERT INTO news_articles (${ARTICLE_FIELDS.join(', ')}, created_by, duplicate_of) VALUES (${ARTICLE_FIELDS.map((_, i) => `$${i + 1}`).join(', ')}, $9, $10) RETURNING *`,
-    [...ARTICLE_FIELDS.map((k) => body[k]), user.id, await findDuplicate(tx, body.title)])
-  await history(tx, req, row, 'created')
-  await audit(tx, req, 'news.create', 'news', row.id)
-  return row
-}))
+ja.post('/admin/news', { summary: 'Draft a news summary from an approved source', permission: 'news', status: 201, body: articleBody }, async ({ req, user, body }) => {
+  try {
+    return await transaction(async (tx) => {
+      await checkArticle(tx, body)
+      if (body.source_url && await tx.exists('news_articles', { source_url: body.source_url })) throw conflict('This article has already been added.', 'DUPLICATE_NEWS')
+      const row = await tx.insert('news_articles', {
+        ...articleFields(body), created_by: user.id, duplicate_of: await findDuplicate(tx, body.title), status: 'draft', published_at: null, corrected_at: null,
+      })
+      await history(tx, req, row, 'created')
+      await audit(tx, req, 'news.create', 'news', row.id)
+      return row
+    })
+  } catch (e) {
+    if (isDuplicate(e)) throw conflict('This article has already been added.', 'DUPLICATE_NEWS')
+    throw e
+  }
+})
 ja.put('/admin/news/:id', {
   summary: 'Edit or correct a news item. Only a Super Admin can edit published items.', permission: 'news', params: idParams, body: articleBody.extend({ reason: text(500, 0).default('') }),
 }, ({ req, user, params, body }) => transaction(async (tx) => {
-  const current = await tx.one('SELECT * FROM news_articles WHERE id = $1 FOR UPDATE', [params.id])
+  await lock(tx, `news:${params.id}`)
+  const current = await tx.one('news_articles', { id: params.id })
   if (!current) throw notFound('News item')
   if (current.status === 'removed') throw conflict('Removed items cannot be edited.')
   const published = current.status === 'published'
@@ -201,16 +259,18 @@ ja.put('/admin/news/:id', {
   if (published && (body.reason.length < 3 || !body.summary)) throw badRequest('Corrections need a summary and a reason.')
   await checkArticle(tx, body)
   // Edited items that were not live return to draft, so every change is reviewed before publishing.
-  const row = await tx.one(
-    `UPDATE news_articles SET ${ARTICLE_FIELDS.map((k, i) => `${k} = $${i + 2}`).join(', ')}, duplicate_of = $10,
-       status = CASE WHEN status = 'published' THEN status ELSE 'draft' END, corrected_at = CASE WHEN status = 'published' THEN now() ELSE corrected_at END WHERE id = $1 RETURNING *`,
-    [params.id, ...ARTICLE_FIELDS.map((k) => body[k]), await findDuplicate(tx, body.title, params.id)])
+  const row = await tx.change('news_articles', { id: params.id }, {
+    $set: {
+      ...articleFields(body), duplicate_of: await findDuplicate(tx, body.title, params.id),
+      status: published ? 'published' : 'draft', corrected_at: published ? new Date() : current.corrected_at ?? null,
+    },
+  })
   await history(tx, req, row, published ? 'corrected' : 'edited', body.reason)
   await audit(tx, req, published ? 'news.correct' : 'news.edit', 'news', row.id, body.reason)
   return row
 }))
 ja.post('/admin/news/:id/submit', { summary: 'Send a draft for review', permission: 'news', params: idParams }, ({ req, params }) => transaction(async (tx) => {
-  const row = await tx.one("UPDATE news_articles SET status = 'pending_review' WHERE id = $1 AND status = 'draft' AND summary <> '' RETURNING *", [params.id])
+  const row = await tx.change('news_articles', { id: params.id, status: 'draft', summary: { $ne: '' } }, { $set: { status: 'pending_review' } })
   if (!row) throw conflict('Only drafts that have a summary can be sent for review.')
   await history(tx, req, row, 'submitted')
   await audit(tx, req, 'news.submit', 'news', row.id)
@@ -220,17 +280,18 @@ ja.post('/admin/news/:id/decision', {
   summary: 'Publish, reject, unpublish or remove a news item, and optionally notify members', permission: 'news_publish', params: idParams,
   body: reasonBody.extend({ status: z.enum(['published', 'rejected', 'unpublished', 'removed']), notify_members: z.boolean().default(false) }),
 }, ({ req, params, body }) => transaction(async (tx) => {
-  const current = await tx.one('SELECT * FROM news_articles WHERE id = $1 FOR UPDATE', [params.id])
+  await lock(tx, `news:${params.id}`)
+  const current = await tx.one('news_articles', { id: params.id })
   if (!current) throw notFound('News item')
   const allowed = { pending_review: ['published', 'rejected'], published: ['unpublished', 'removed'], unpublished: ['removed'], draft: ['removed'], rejected: ['removed'] }[current.status] ?? []
   if (!allowed.includes(body.status)) throw conflict(`A news item that is ${current.status} cannot be changed to ${body.status}.`)
   if (body.status === 'published') await checkSource(tx, current.source_id, current.source_url)
-  const row = await tx.one("UPDATE news_articles SET status = $2, published_at = CASE WHEN $2 = 'published' THEN now() ELSE published_at END WHERE id = $1 RETURNING *", [params.id, body.status])
+  const row = await tx.change('news_articles', { id: params.id }, { $set: { status: body.status, ...(body.status === 'published' && { published_at: new Date() }) } })
   await history(tx, req, row, body.status, body.reason)
   await audit(tx, req, `news.${body.status}`, 'news', row.id, body.reason)
   if (body.status === 'published' && body.notify_members) {
-    const users = await tx.many("SELECT id FROM users WHERE status IN ('active','restricted') AND onboarded_at IS NOT NULL")
-    await notify(tx, users.map((u) => u.id), 'news', { title: row.title, newsId: row.id }, `news:${row.id}`)
+    const users = await tx.distinct('users', 'id', VISIBLE_ACCOUNT)
+    await notify(tx, users, 'news', { title: row.title, newsId: row.id }, `news:${row.id}`)
   }
   return { status: row.status }
 }))
@@ -252,7 +313,7 @@ async function readFeed(source) {
 }
 
 ja.post('/admin/news-sources/:id/fetch', { summary: "Import headlines and links from a source's permitted feed as drafts. Article text is never copied.", permission: 'news', limit: 'strict', params: idParams }, async ({ req, user, params }) => {
-  const source = await db.one('SELECT * FROM news_sources WHERE id = $1 AND is_active AND feed_url IS NOT NULL', [params.id])
+  const source = await db.one('news_sources', { id: params.id, is_active: true, feed_url: { $type: 'string' } })
   if (!source) throw notFound('Feed for this source')
   if (!source.permission_note) throw conflict('Record the permission to use this feed before importing from it.')
   let entries
@@ -270,9 +331,10 @@ ja.post('/admin/news-sources/:id/fetch', { summary: "Import headlines and links 
     const title = String(item.title?.['#text'] ?? item.title ?? '').replace(/<[^>]*>/g, '').trim().slice(0, 200)
     if (!link || title.length < 5) continue
     await transaction(async (tx) => {
-      const row = await tx.one(
-        `INSERT INTO news_articles (source_id, source_url, title, category, created_by, duplicate_of) VALUES ($1,$2,$3,'update',$4,$5) ON CONFLICT (source_url) DO NOTHING RETURNING *`,
-        [source.id, link, title, user.id, await findDuplicate(tx, title)])
+      const row = await tx.insertIfNew('news_articles', { source_url: link }, {
+        source_id: source.id, title, title_te: '', summary: '', summary_te: '', category: 'update', created_by: user.id,
+        duplicate_of: await findDuplicate(tx, title), status: 'draft', is_featured: false, published_at: null, corrected_at: null,
+      })
       if (row) { added++; await history(tx, req, row, 'imported') }
     })
   }

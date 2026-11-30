@@ -53,37 +53,54 @@ export function assertAllowedUrl(url, domains, label) {
   if (!urlAllowed(url, domains)) throw badRequest(`${label} must be an https link on: ${domains.join(', ')}.`, 'UNAUTHORIZED_DESTINATION')
 }
 
-/** Runs a list query with one extra row to work out hasMore. Appends its own LIMIT and OFFSET. */
-export async function paginate(sql, params, { page, limit }, tx = db) {
-  const rows = await tx.many(`${sql} LIMIT ${Number(limit) + 1} OFFSET ${(page - 1) * limit}`, params)
-  return { items: rows.slice(0, limit), page, limit, hasMore: rows.length > limit }
+const pageOf = (rows, { page, limit }) => ({ items: rows.slice(0, limit), page, limit, hasMore: rows.length > limit })
+
+/**
+ * Lists one page of a collection, reading one extra document to work out hasMore.
+ * map(items) can add related data to just this page, such as counts or names.
+ */
+export async function paginate(name, filter, { page, limit }, { sort = { created_at: -1, id: 1 }, projection, map, tx = db } = {}) {
+  const rows = await tx.find(name, filter, { sort, projection, skip: (page - 1) * limit, limit: Number(limit) + 1 })
+  const result = pageOf(rows, { page, limit })
+  if (map) result.items = await map(result.items)
+  return result
 }
 
-/** Collects WHERE conditions with numbered parameters. Use ? for the value's placeholder. */
-export function filters(initial = []) {
-  const params = [...initial]
-  const where = []
-  return {
-    params,
-    add(sql, value) {
-      if (value === undefined || value === null || value === '') return this
-      params.push(value)
-      where.push(sql.replaceAll('?', `$${params.length}`))
-      return this
-    },
-    raw(sql) { where.push(sql); return this },
-    get sql() { return where.length ? `WHERE ${where.join(' AND ')}` : '' },
-  }
+/** Like paginate, for an aggregation pipeline. Appends its own $skip and $limit. */
+export async function paginatePipeline(name, pipeline, { page, limit }, { map, tx = db } = {}) {
+  const rows = await tx.aggregate(name, [...pipeline, { $skip: (page - 1) * limit }, { $limit: Number(limit) + 1 }])
+  const result = pageOf(rows, { page, limit })
+  if (map) result.items = await map(result.items)
+  return result
 }
-export const like = (q) => (q ? `%${q.replace(/[\\%_]/g, '\\$&')}%` : undefined)
+
+/** Builds a filter from conditions, leaving out any whose value is undefined, null or ''. Use value() to mark the value. */
+export function where(conditions) {
+  return Object.fromEntries(Object.entries(conditions).filter(([, v]) => v !== undefined && v !== null && v !== ''))
+}
+/** A case-insensitive "contains" match for search boxes, or undefined when there is nothing to search for. */
+export const like = (q) => (q ? { $regex: q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' } : undefined)
+
+/** Today's date in India, as YYYY-MM-DD. Dates without a time are stored this way. */
+export const todayIST = () => new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10)
+/** The start of today in India, as a moment in time. */
+export const startOfTodayIST = () => new Date(`${todayIST()}T00:00:00+05:30`)
+
+/** Puts related documents next to each item: byId('users', ids) returns a Map from id to document. */
+export async function byId(name, ids, tx = db, projection) {
+  const unique = [...new Set(ids.filter(Boolean))]
+  if (!unique.length) return new Map()
+  return new Map((await tx.find(name, { id: { $in: unique } }, { projection })).map((d) => [d.id, d]))
+}
 
 export async function setting(key, tx = db) {
-  return (await tx.one('SELECT value FROM app_settings WHERE key = $1', [key]))?.value
+  return (await tx.one('app_settings', { key }))?.value
 }
 
 export async function audit(tx, req, action, targetType, targetId, reason = '', meta = {}) {
-  await tx.query('INSERT INTO audit_logs (actor_id, action, target_type, target_id, reason, meta) VALUES ($1,$2,$3,$4,$5,$6)',
-    [req?.user?.id ?? null, action, targetType, targetId == null ? null : String(targetId), reason, JSON.stringify(meta)])
+  await tx.insert('audit_logs', {
+    actor_id: req?.user?.id ?? null, action, target_type: targetType, target_id: targetId == null ? null : String(targetId), reason, meta,
+  })
 }
 
 /** Structured logs. Callers must never pass OTPs, tokens, phone numbers or payment secrets. */

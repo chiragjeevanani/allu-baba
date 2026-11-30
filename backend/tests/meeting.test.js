@@ -1,19 +1,19 @@
 // Changes agreed in the client meeting on 30 Nov 2026.
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
-import { as, db, gatewayEvent, guest, key, member, nextPhone, reason, set, setup, signIn, staff, star, teardown } from './helpers.js'
+import { addCelebrity, as, db, gatewayEvent, guest, key, member, nextPhone, reason, set, setup, signIn, staff, star, teardown } from './helpers.js'
 
 let admin
 before(async () => {
   await setup()
   admin = await staff('super_admin')
   await set('subscriptions_enabled', true)
-  await db.query("UPDATE subscription_plans SET is_active = true, benefits = '{A}', terms = 'T'")
+  await db.updateMany('subscription_plans', {}, { $set: { is_active: true, benefits: ['A'], terms: 'T' } })
 })
 after(teardown)
 
 async function subscribe(user, planKey) {
-  const plan = await db.one('SELECT id FROM subscription_plans WHERE key = $1', [planKey])
+  const plan = await db.one('subscription_plans', { key: planKey })
   const order = (await user.post('/subscriptions', { plan_id: plan.id, idempotency_key: key() }, 201)).body
   assert.equal(await gatewayEvent(order.payment_id), 'activated')
 }
@@ -24,7 +24,7 @@ describe('Signing up', () => {
     const base = { display_name: 'New Fan', preferred_language: 'en', accept_terms: true }
     await api.post('/users/me/onboarding', base, 400)
     await api.post('/users/me/onboarding', { ...base, gender: 'female', fan_of_celebrity_id: star.id, instagram_url: 'https://evil.com/me' }, 400)
-    const loner = await db.one("INSERT INTO celebrities (name, profession) VALUES ('No Club Star', 'actor') RETURNING id")
+    const loner = await addCelebrity('No Club Star')
     assert.equal((await api.post('/users/me/onboarding', { ...base, gender: 'female', fan_of_celebrity_id: loner.id }, 400)).body.error.code, 'NO_FAN_CLUB')
     const me = (await api.post('/users/me/onboarding', {
       ...base, gender: 'female', fan_of_celebrity_id: star.id, instagram_url: 'https://www.instagram.com/newfan', youtube_url: '',
@@ -39,9 +39,9 @@ describe('Signing up', () => {
     assert.equal(profile.links.instagram, 'https://www.instagram.com/newfan')
   })
   test('admins create official clubs, and fans of that star are added', async () => {
-    const other = await db.one("INSERT INTO celebrities (name, profession) VALUES ('Second Star', 'actress') RETURNING id")
+    const other = await addCelebrity('Second Star', 'actress')
     const fan = await member()
-    await db.query('UPDATE user_profiles SET fan_of_celebrity_id = $1 WHERE user_id = $2', [other.id, fan.id])
+    await db.update('user_profiles', { user_id: fan.id }, { $set: { fan_of_celebrity_id: other.id } })
     const made = (await admin.post('/admin/clubs', { celebrity_id: other.id, name: 'Second Star Fans', description: 'The official club' }, 201)).body
     assert.equal(made.joined, 1)
     await admin.post('/admin/clubs', { celebrity_id: other.id, name: 'Another Official Club', description: 'A second official club' }, 409)
@@ -85,7 +85,7 @@ describe('Fan club members', () => {
     // A club admin can bring back what a super member hid.
     await keeper.post(`/fan-clubs/${star.club}/posts/${post.id}/super-hide`, { reason }, 200)
     const clubAdmin = await member('Club Admin')
-    await db.query("UPDATE fan_club_members SET role = 'admin', permissions = '{content}' WHERE club_id = $1 AND user_id = $2", [star.club, clubAdmin.id])
+    await db.update('fan_club_members', { club_id: star.club, user_id: clubAdmin.id }, { $set: { role: 'admin', permissions: ['content'] } })
     assert.equal((await clubAdmin.get(`/fan-clubs/${star.club}/hidden-posts`, 200)).body.items.length, 1)
     await clubAdmin.post(`/fan-clubs/${star.club}/posts/${post.id}/moderate`, { action: 'restore', reason }, 200)
     const adminPost = (await clubAdmin.post('/posts', { body: 'from the admin', club_id: star.club }, 201)).body

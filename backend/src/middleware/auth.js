@@ -20,12 +20,15 @@ export async function authenticate(req, _res, next) {
   } catch {
     throw new ApiError(401, 'TOKEN_INVALID', 'Your session has expired. Please sign in again.')
   }
-  const user = await db.one(
-    `SELECT u.id, u.status, u.restricted_until, u.onboarded_at, u.created_at, s.id AS session_id, s.client, p.preferred_language AS language,
-       COALESCE((SELECT jsonb_agg(jsonb_build_object('role', r.role, 'scopes', r.scopes)) FROM user_roles r WHERE r.user_id = u.id), '[]') AS roles
-     FROM user_sessions s JOIN users u ON u.id = s.user_id JOIN user_profiles p ON p.user_id = u.id
-     WHERE s.id = $1 AND u.id = $2 AND s.revoked_at IS NULL AND s.expires_at > now()`, [claims.sid, claims.sub])
-  if (!user || user.status === 'deleted') throw new ApiError(401, 'SESSION_ENDED', 'Your session has ended. Please sign in again.')
+  const session = await db.one('user_sessions', { id: claims.sid, user_id: claims.sub, revoked_at: null, expires_at: { $gt: new Date() } })
+  const account = session && await db.one('users', { id: claims.sub })
+  if (!account || account.status === 'deleted') throw new ApiError(401, 'SESSION_ENDED', 'Your session has ended. Please sign in again.')
+  const [profile, roles] = await Promise.all([db.one('user_profiles', { user_id: account.id }), db.find('user_roles', { user_id: account.id })])
+  const user = {
+    id: account.id, status: account.status, restricted_until: account.restricted_until, onboarded_at: account.onboarded_at, created_at: account.created_at,
+    session_id: session.id, client: session.client, language: profile?.preferred_language ?? 'en',
+    roles: roles.map((r) => ({ role: r.role, scopes: r.scopes ?? [] })),
+  }
   if (user.status === 'suspended') throw forbidden('This account is suspended.', 'ACCOUNT_SUSPENDED')
   if (user.status === 'restricted' && user.restricted_until && user.restricted_until <= new Date()) user.status = 'active'
   user.permissions = permissionsFor(user.roles)

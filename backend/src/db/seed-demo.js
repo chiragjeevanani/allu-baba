@@ -1,21 +1,35 @@
-// Demo data for development. Every person, film and source is fictional. Refuses to run in production.
+// Demo data for development and client demos. Every person, film and source is fictional.
+// Refuses to run in production unless DEMO_MODE=true. Safe to run again: it stops if the demo admin exists.
+import { readFile } from 'node:fs/promises'
 import { config } from '../config.js'
-import { randomCode } from '../lib/util.js'
-import { pool, transaction } from './index.js'
-import { migrate } from './migrate.js'
-import { seedMeeting } from './seed-demo-meeting.js'
+import { saveUpload } from '../lib/media.js'
+import { randomCode, todayIST } from '../lib/util.js'
+import { close, db, newId } from './index.js'
+import { setup } from './setup.js'
 
 if (config.isProduction && !config.demo) throw new Error('Demo data can only be added in production when DEMO_MODE=true')
-await migrate()
+await setup()
 
-await transaction(async (tx) => {
-  if (await tx.one("SELECT 1 FROM users WHERE phone = '+919000000001'")) return console.log('Demo data is already there.')
+const DAY = 86_400_000
+const day = (offset) => new Date(new Date(`${todayIST()}T00:00:00Z`).getTime() + offset * DAY).toISOString().slice(0, 10)
+const istMidnight = (date) => new Date(`${date}T00:00:00+05:30`)
+const art = (name) => readFile(new URL(`../../demo-art/${name}.jpg`, import.meta.url))
+
+async function seed() {
+  if (await db.exists('users', { phone: '+919000000001' })) return console.log('Demo data is already there.')
+  const now = new Date()
 
   const addUser = async (phone, name, username, city, role, scopes = []) => {
-    const { id } = await tx.one("INSERT INTO users (phone, referral_code, onboarded_at, terms_accepted_at, terms_version) VALUES ($1,$2,now(),now(),'draft-1') RETURNING id", [phone, randomCode()])
-    await tx.query("INSERT INTO user_profiles (user_id, username, display_name, city, bio, preferred_language) VALUES ($1,$2,$3,$4,'Demo account','en')", [id, username, name, city])
-    if (role) await tx.query('INSERT INTO user_roles (user_id, role, scopes) VALUES ($1,$2,$3)', [id, role, scopes])
-    return id
+    const user = await db.insert('users', {
+      phone, status: 'active', status_reason: null, restricted_until: null, referral_code: randomCode(), onboarded_at: now, terms_accepted_at: now,
+      terms_version: 'draft-1', deleted_at: null,
+    })
+    await db.insert('user_profiles', {
+      user_id: user.id, username, username_lower: username, display_name: name, bio: 'Demo account', city, gender: 'undisclosed', avatar_media_id: null,
+      preferred_language: 'en', interests: [], is_private: false, show_city: true, fan_of_celebrity_id: null, instagram_url: null, youtube_url: null,
+    })
+    if (role) await db.insert('user_roles', { user_id: user.id, role, scopes, granted_by: null })
+    return user.id
   }
   const admin = await addUser('+919000000001', 'Demo Super Admin', 'demo_admin', 'Hyderabad', 'super_admin')
   await addUser('+919000000002', 'Demo Moderator', 'demo_moderator', 'Vijayawada', 'moderator')
@@ -23,95 +37,201 @@ await transaction(async (tx) => {
   const asha = await addUser('+919000000011', 'Asha Demo', 'asha.demo', 'Hyderabad')
   const kiran = await addUser('+919000000012', 'Kiran Demo', 'kiran.demo', 'Visakhapatnam')
 
-  const celebrity = (name, te, profession) => tx.one("INSERT INTO celebrities (name, name_te, profession, bio) VALUES ($1,$2,$3,'Fictional person used for demos.') RETURNING id", [name, te, profession])
-  const hero = await celebrity('Arjun Velluri', 'అర్జున్ వెల్లూరి', 'actor')
+  // Artwork made for the demo. Each upload is stored like any other and marked as in use.
+  const image = async (name) => {
+    const media = await saveUpload(admin, 'catalogue', await art(name))
+    await db.update('media_assets', { id: media.id }, { $set: { status: 'attached' } })
+    return media.id
+  }
+  const rights = 'Demo art made with Google Stitch'
+
+  const celebrity = (name, nameTe, profession, photo = null) => db.insert('celebrities', {
+    name, name_te: nameTe, profession, bio: 'Fictional person used for demos.', photo_media_id: photo, image_rights: photo ? rights : '', is_active: true,
+  })
+  const hero = await celebrity('Arjun Velluri', 'అర్జున్ వెల్లూరి', 'actor', await image('actor'))
   const heroine = await celebrity('Meera Kolanu', 'మీరా కొలను', 'actress')
-  const director = await celebrity('S. Raghava Teja', 'ఎస్. రాఘవ తేజ', 'director')
-  const movie = async (title, te, status, days, cast) => {
-    const row = await tx.one(
-      "INSERT INTO movies (title, title_te, language, release_status, release_date, locations, synopsis) VALUES ($1,$2,'te',$3,current_date + $4::int,'{Hyderabad,Vijayawada}','Fictional film used for demos.') RETURNING id", [title, te, status, days])
-    for (const c of cast) await tx.query('INSERT INTO movie_cast VALUES ($1,$2)', [row.id, c.id])
-    await tx.query("INSERT INTO movie_genres SELECT $1, id FROM genres WHERE name IN ('Action','Drama')", [row.id])
+  const director = await celebrity('S. Raghava Teja', 'ఎస్. రాఘవ తేజ', 'director', await image('director'))
+  const genres = await db.find('genres', { name: { $in: ['Action', 'Drama'] } })
+  const movie = async (title, titleTe, status, offset, cast, poster = null) => {
+    const row = await db.insert('movies', {
+      title, title_te: titleTe, language: 'te', release_status: status, release_date: day(offset), locations: ['Hyderabad', 'Vijayawada'],
+      synopsis: 'Fictional film used for demos.', poster_media_id: poster, image_rights: poster ? rights : '', is_active: true,
+    })
+    for (const c of cast) await db.insert('movie_cast', { movie_id: row.id, celebrity_id: c.id })
+    for (const g of genres) await db.insert('movie_genres', { movie_id: row.id, genre_id: g.id })
     return row.id
   }
-  const storm = await movie('Godavari Storm', 'గోదావరి తుఫాన్', 'in_cinemas', -5, [hero, director])
+  const storm = await movie('Godavari Storm', 'గోదావరి తుఫాన్', 'in_cinemas', -5, [hero, director], await image('storm'))
   const lamp = await movie('The Last Lamp', 'చివరి దీపం', 'released', -70, [heroine, director])
   await movie('Midnight Charminar', 'అర్ధరాత్రి చార్మినార్', 'upcoming', 40, [hero, heroine])
-  await tx.query('INSERT INTO user_favourites (user_id, celebrity_id) VALUES ($1,$2),($3,$4)', [asha, hero.id, kiran, heroine.id])
+  await db.insert('user_favourites', { user_id: asha, target: `celebrity:${hero.id}`, celebrity_id: hero.id })
+  await db.insert('user_favourites', { user_id: kiran, target: `celebrity:${heroine.id}`, celebrity_id: heroine.id })
 
   // The films are fictional, so these links only open each provider's homepage.
-  await tx.query("INSERT INTO movie_ticket_links (movie_id, provider_id, url, sort_order) SELECT $1, id, 'https://' || (CASE name WHEN 'BookMyShow' THEN 'in.bookmyshow.com' ELSE 'www.district.in' END), sort_order FROM ticket_providers WHERE name IN ('BookMyShow','District')", [storm])
-  const ott = async (platform, title, te, status, days, type, movieId = null) => {
-    const row = await tx.one(
-      `INSERT INTO ott_releases (platform_id, movie_id, title, title_te, content_type, language, status, release_date, synopsis, genre_id, is_featured)
-       SELECT p.id, $2::uuid, $3, $4, $5, 'te', $6, current_date + $7::int, 'Fictional listing used for demos.', (SELECT id FROM genres WHERE name = 'Drama'), $6 = 'released' FROM ott_platforms p WHERE p.name = $1 RETURNING id, platform_id`,
-      [platform, movieId, title, te, type, status, days])
-    if (!['unconfirmed', 'removed'].includes(status)) await tx.query('INSERT INTO ott_release_sources (release_id, url) SELECT $1, homepage_url FROM ott_platforms WHERE id = $2', [row.id, row.platform_id])
+  for (const p of await db.find('ticket_providers', { name: { $in: ['BookMyShow', 'District'] } })) {
+    await db.insert('movie_ticket_links', {
+      movie_id: storm, provider_id: p.id, url: p.name === 'BookMyShow' ? 'https://in.bookmyshow.com' : 'https://www.district.in', city: '', is_active: true, sort_order: p.sort_order,
+    })
+  }
+  const drama = await db.one('genres', { name: 'Drama' })
+  const ott = async (platformName, title, titleTe, status, offset, type, movieId = null) => {
+    const platform = await db.one('ott_platforms', { name: platformName })
+    const row = await db.insert('ott_releases', {
+      platform_id: platform.id, movie_id: movieId, title, title_te: titleTe, content_type: type, language: 'te', status, release_date: day(offset),
+      synopsis: 'Fictional listing used for demos.', genre_id: drama.id, is_featured: status === 'released', destination_url: null, region_note: '',
+      poster_media_id: null, image_rights: '', is_active: true,
+    })
+    if (!['unconfirmed', 'removed'].includes(status)) await db.insert('ott_release_sources', { release_id: row.id, url: platform.homepage_url })
   }
   await ott('Aha', 'The Last Lamp', 'చివరి దీపం', 'released', -10, 'movie', lamp)
   await ott('Netflix', 'Monsoon Street', 'మాన్సూన్ స్ట్రీట్', 'upcoming', 14, 'series')
   await ott('ZEE5', 'Godavari Storm', 'గోదావరి తుఫాన్', 'unconfirmed', 45, 'movie', storm)
 
-  const source = await tx.one("INSERT INTO news_sources (name, domains, permission_note) VALUES ('Demo Cinema Desk','{example.com}','Demo source only') RETURNING id")
-  const news = (slug, title, te, summary, category, status) => tx.query(
-    "INSERT INTO news_articles (source_id, source_url, title, title_te, summary, category, status, published_at, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,CASE WHEN $7 = 'published' THEN now() END,$8)",
-    [source.id, `https://example.com/${slug}`, title, te, summary, category, status, admin])
+  const source = await db.insert('news_sources', { name: 'Demo Cinema Desk', domains: ['example.com'], feed_url: null, permission_note: 'Demo source only', is_active: true })
+  const news = (slug, title, titleTe, summary, category, status) => db.insert('news_articles', {
+    source_id: source.id, source_url: `https://example.com/${slug}`, title, title_te: titleTe, summary, summary_te: '', category, status,
+    is_featured: false, published_at: status === 'published' ? now : null, corrected_at: null, duplicate_of: null, created_by: admin,
+  })
   await news('storm', 'Godavari Storm adds early morning shows', 'గోదావరి తుఫాన్‌కు అదనపు ఉదయం ఆటలు', 'Demo item: theatres add early shows for the fictional film after strong weekend demand.', 'box_office', 'published')
   await news('charminar', 'Midnight Charminar trailer date announced', 'అర్ధరాత్రి చార్మినార్ ట్రైలర్ తేదీ ప్రకటన', 'Demo item: the team will release the first trailer next week.', 'trailer', 'pending_review')
 
-  const club = async (name, description, visibility, owner, status = 'approved') => {
-    const { id } = await tx.one("INSERT INTO fan_clubs (name, description, rules, category, visibility, status, created_by) VALUES ($1,$2,'Be respectful. No spoilers without a warning.','topic',$3,$4,$5) RETURNING id", [name, description, visibility, status, owner])
-    if (status === 'approved') await tx.query("INSERT INTO fan_club_members VALUES ($1,$2,'admin','active','{publish,members,content}')", [id, owner])
-    return id
+  const club = async (name, description, visibility, owner, status, cover, extra = {}) => {
+    const row = await db.insert('fan_clubs', {
+      name, name_key: name.toLowerCase(), description, rules: 'Be respectful. No spoilers without a warning.', category: 'topic', celebrity_id: null, movie_id: null,
+      cover_media_id: cover, visibility, status, is_official: false, review_reason: null, reviewed_by: null, reviewed_at: null, created_by: owner, ...extra,
+    })
+    if (status === 'approved') await db.insert('fan_club_members', { club_id: row.id, user_id: owner, role: 'admin', status: 'active', permissions: ['publish', 'members', 'content'] })
+    return row.id
   }
-  const fdfs = await club('First Day First Show', 'For fans who never miss the first show.', 'public', asha)
-  await club('Cinematography Circle', 'A private club for discussing frames and lenses.', 'private', kiran)
-  await club('Classic Telugu Cinema', 'Remembering the golden era of Telugu films.', 'public', kiran, 'pending')
-  await tx.query("INSERT INTO fan_club_members (club_id, user_id, status) VALUES ($1,$2,'active')", [fdfs, kiran])
+  const fdfs = await club('First Day First Show', 'For fans who never miss the first show.', 'public', asha, 'approved', await image('crowd'))
+  await club('Cinematography Circle', 'A private club for discussing frames and lenses.', 'private', kiran, 'approved', await image('camera'))
+  await club('Classic Telugu Cinema', 'Remembering the golden era of Telugu films.', 'public', kiran, 'pending', await image('projector'))
+  await db.insert('fan_club_members', { club_id: fdfs, user_id: kiran, role: 'member', status: 'active', permissions: [] })
+
+  // One official club for each demo star. Meera's club has no cover, to show the fallback poster.
+  for (const [star, name, picture] of [[hero, 'Arjun Velluri Fans', 'actor'], [heroine, 'Meera Kolanu Fans', null], [director, 'Raghava Teja Fans', 'director']]) {
+    await club(name, 'The official fan club. Fans who choose this star when they sign up join automatically.', 'public', admin, 'approved', picture && await image(picture), {
+      category: 'celebrity', celebrity_id: star.id, is_official: true, official_key: star.id, rules: "Be respectful. Celebrate, don't attack other fans.", reviewed_by: admin, reviewed_at: now,
+    })
+  }
+  // Demo fans: Asha is a super member, so she can see the members-only features. Kiran has no plan.
+  for (const [member, star] of [[asha, hero], [kiran, heroine]]) {
+    await db.update('user_profiles', { user_id: member }, { $set: { fan_of_celebrity_id: star.id, instagram_url: 'https://www.instagram.com/' } })
+    const official = await db.one('fan_clubs', { celebrity_id: star.id, is_official: true })
+    await db.insertIfNew('fan_club_members', { club_id: official.id, user_id: member }, { role: 'member', status: 'active', permissions: [] })
+  }
 
   const post = async (author, body, minutes, extra = {}) => {
-    const { id } = await tx.one("INSERT INTO posts (author_id, kind, body, club_id, movie_id, created_at) VALUES ($1,'text',$2,$3,$4, now() - make_interval(mins => $5)) RETURNING id", [author, body, extra.club, extra.movie, minutes])
-    for (const [, tag] of body.matchAll(/#([\p{L}\p{M}\p{N}_]+)/gu)) await tx.query('INSERT INTO post_hashtags VALUES ($1,$2)', [id, tag.toLowerCase()])
-    return id
+    const row = await db.insert('posts', {
+      author_id: author, kind: 'text', body, club_id: extra.club ?? null, movie_id: extra.movie ?? null, celebrity_id: null, link_url: null,
+      is_announcement: false, status: 'published', moderation_note: null, created_at: new Date(now - minutes * 60_000),
+    })
+    for (const [, tag] of body.matchAll(/#([\p{L}\p{M}\p{N}_]+)/gu)) await db.insertIfNew('post_hashtags', { post_id: row.id, tag: tag.toLowerCase() }, {})
+    return row.id
   }
   const first = await post(asha, 'Interval scene lo theatre motham whistles! #GodavariStorm #FDFS', 25, { movie: storm })
   await post(kiran, 'చివరి దీపం చూశారా? క్లైమాక్స్ అద్భుతంగా ఉంది. #చివరిదీపం', 120, { movie: lamp })
   await post(asha, 'Meet at the main gate at 6 AM on Friday.', 60, { club: fdfs })
-  await tx.query("INSERT INTO reactions (user_id, post_id, type) VALUES ($1,$2,'whistle')", [kiran, first])
-  await tx.query("INSERT INTO comments (post_id, author_id, body) VALUES ($1,$2,'Same here! The background score was superb.')", [first, kiran])
-  await tx.query("INSERT INTO follows VALUES ($1,$2,'accepted'),($2,$1,'accepted')", [asha, kiran])
-  await tx.query(
-    "INSERT INTO reports (reporter_id, target_type, target_id, subject_user_id, category, details, evidence, priority) VALUES ($1,'post',$2,$3,'spam','Demo report',$4,1)",
-    [kiran, first, asha, JSON.stringify({ text: 'Interval scene lo theatre motham whistles!' })])
+  await db.insert('reactions', { user_id: kiran, post_id: first, comment_id: null, type: 'whistle' })
+  await db.insert('comments', { post_id: first, parent_id: null, author_id: kiran, body: 'Same here! The background score was superb.', status: 'published', moderation_note: null })
+  await db.insert('follows', { follower_id: asha, followee_id: kiran, status: 'accepted' })
+  await db.insert('follows', { follower_id: kiran, followee_id: asha, status: 'accepted' })
+  await db.insert('reports', {
+    reporter_id: kiran, target_type: 'post', target_id: first, subject_user_id: asha, category: 'spam', details: 'Demo report',
+    evidence: { text: 'Interval scene lo theatre motham whistles!' }, priority: 1, status: 'open', open_key: `${kiran}:post:${first}`,
+    assigned_to: null, outcome: null, outcome_reason: null, resolved_at: null,
+  })
 
-  const job = (category, title, status, flags) => tx.query(
-    `INSERT INTO jobs (submitted_by, category_id, title, organisation, description, location, experience, eligibility, apply_method, apply_value, deadline, status, risk_flags, reviewed_at)
-     SELECT $1, id, $3, 'Demo Films', 'Fictional listing used for demos. The team needs someone for a schedule lasting six weeks in Hyderabad.', 'Hyderabad', '2 years', 'Telugu speaker', 'email', 'jobs@example.com', current_date + 21, $4, $5, now()
-     FROM job_categories WHERE name = $2`, [kiran, category, title, status, flags])
+  const category = async (name) => (await db.one('job_categories', { name })).id
+  const job = async (categoryName, title, status, flags) => db.insert('jobs', {
+    submitted_by: kiran, category_id: await category(categoryName), title, organisation: 'Demo Films',
+    description: 'Fictional listing used for demos. The team needs someone for a schedule lasting six weeks in Hyderabad.', location: 'Hyderabad',
+    experience: '2 years', eligibility: 'Telugu speaker', compensation: '', apply_method: 'email', apply_value: 'jobs@example.com', deadline: day(21),
+    status, risk_flags: flags, review_reason: null, reviewed_by: null, reviewed_at: now,
+  })
   await job('Assistant direction', 'Assistant director for a feature film', 'approved', [])
   await job('Acting', 'Open auditions, registration fee needed', 'pending', ['asks_for_money'])
 
-  await tx.query("UPDATE subscription_plans SET is_active = true, terms = 'Demo terms. Prices and benefits are not final.', benefits = '{Demo member badge}', benefits_te = '{డెమో సభ్యుల బ్యాడ్జ్}'")
-  await tx.query("UPDATE subscription_plans SET benefits = '{Demo member badge,20% off Fan of the Day}', benefits_te = '{డెమో సభ్యుల బ్యాడ్జ్,ఫ్యాన్ ఆఫ్ ది డేపై 20% తగ్గింపు}', fotd_discount_percent = 20 WHERE key = 'super'")
-  await tx.query("UPDATE points_rules SET is_active = true, points = CASE key WHEN 'referral_rewarded' THEN 100 WHEN 'profile_completed' THEN 50 ELSE 5 END")
-  await tx.query("INSERT INTO points_rewards (name, name_te, description, cost, is_active) VALUES ('Demo poster','డెమో పోస్టర్','Example reward',100,true)")
-  await tx.query("UPDATE app_settings SET value = 'true' WHERE key IN ('subscriptions_enabled','fotd_enabled')")
-  await tx.query("UPDATE app_settings SET value = $1 WHERE key = 'fotd_rules'", [JSON.stringify({
-    en: 'Demo rules. You can cancel up to 48 hours before your slot and ask for a refund. To reschedule, contact support.',
-    te: 'డెమో నియమాలు. మీ స్లాట్‌కు 48 గంటల ముందు వరకు రద్దు చేసి రీఫండ్ కోరవచ్చు. తేదీ మార్పు కోసం సహాయ బృందాన్ని సంప్రదించండి.',
-  })])
-  // Each slot is one Indian calendar day.
-  await tx.query(
-    `INSERT INTO fan_of_day_slots (slot_date, starts_at, ends_at, price)
-     SELECT d, d::timestamp AT TIME ZONE 'Asia/Kolkata', (d + 1)::timestamp AT TIME ZONE 'Asia/Kolkata', 49900
-     FROM (SELECT (now() AT TIME ZONE 'Asia/Kolkata')::date + n AS d FROM generate_series(0, 10) n) days`)
-  await tx.query(
-    "INSERT INTO fan_of_day_bookings (slot_id, user_id, message, status, start_notified) SELECT id, $1, 'Cinema is my celebration!', 'confirmed', true FROM fan_of_day_slots WHERE starts_at <= now() AND ends_at > now() LIMIT 1", [asha])
-  const channel = await tx.one("INSERT INTO youtube_channels (name, url, description) VALUES ('YouTube Movies (demo link)','https://www.youtube.com/@youtubemovies','Replace with approved official channels') RETURNING id")
-  await tx.query("INSERT INTO youtube_videos (channel_id, title, url, language) VALUES ($1,'Demo video link','https://www.youtube.com/feed/trending','te')", [channel.id])
-  await tx.query("INSERT INTO tv_channels (name, url, domains, language, description) VALUES ('Demo TV','https://example.com','{example.com}','te','Replace with approved official channels')")
-  console.log('Demo data added. Sign in as +919000000001 (Super Admin), 2 (moderator), 3 (editor), or 11 and 12 (fans).')
-})
-await transaction(seedMeeting)
-console.log('Demo data for the client meeting changes is ready.')
-await pool.end()
+  // Paid features are switched on for the demo, with placeholder prices and terms.
+  await db.updateMany('subscription_plans', {}, { $set: { is_active: true, terms: 'Demo terms. Prices and benefits are not final.' } })
+  await db.update('subscription_plans', { key: 'regular' }, {
+    $set: { benefits: ['Post in fan clubs', 'Animated reactions'], benefits_te: ['ఫ్యాన్ క్లబ్‌లలో పోస్ట్ చేయండి', 'యానిమేటెడ్ స్పందనలు'] },
+  })
+  await db.update('subscription_plans', { key: 'super' }, {
+    $set: {
+      fotd_discount_percent: 20,
+      benefits: ['Post in fan clubs', 'Animated reactions', 'Hide unfair posts in your clubs', '20% off Fan of the Day'],
+      benefits_te: ['ఫ్యాన్ క్లబ్‌లలో పోస్ట్ చేయండి', 'యానిమేటెడ్ స్పందనలు', 'మీ క్లబ్‌లలో అనుచిత పోస్ట్‌లను దాచండి', 'ఫ్యాన్ ఆఫ్ ది డేపై 20% తగ్గింపు'],
+    },
+  })
+  for (const [key, points] of [['referral_rewarded', 100], ['profile_completed', 50], ['post_published', 5]]) {
+    await db.update('points_rules', { key }, { $set: { is_active: true, points } })
+  }
+  await db.insert('points_rewards', { name: 'Demo poster', name_te: 'డెమో పోస్టర్', description: 'Example reward', cost: 100, is_active: true })
+  await db.insert('points_rewards', { name: 'Movie ticket voucher', name_te: 'సినిమా టికెట్ వోచర్', description: 'A gift voucher for one movie ticket, sent by our team', cost: 500, is_active: true })
+  await db.updateMany('app_settings', { key: { $in: ['subscriptions_enabled', 'fotd_enabled'] } }, { $set: { value: true } })
+  await db.update('app_settings', { key: 'fotd_rules' }, {
+    $set: {
+      value: {
+        en: 'Demo rules. You can cancel up to 48 hours before your slot and ask for a refund. To reschedule, contact support.',
+        te: 'డెమో నియమాలు. మీ స్లాట్‌కు 48 గంటల ముందు వరకు రద్దు చేసి రీఫండ్ కోరవచ్చు. తేదీ మార్పు కోసం సహాయ బృందాన్ని సంప్రదించండి.',
+      },
+    },
+  })
+
+  // Asha has an active super membership.
+  const plan = await db.one('subscription_plans', { key: 'super' })
+  const reference = `demo_${randomCode(12)}`
+  const payment = await db.insert('payments', {
+    user_id: asha, purpose: 'subscription', amount: plan.price, currency: 'INR', status: 'paid', provider: 'mock', provider_order_id: reference,
+    provider_payment_id: reference, checkout_url: null, idempotency_key: reference, exception: null, resolution_note: null, paid_at: now,
+  })
+  await db.insert('subscriptions', {
+    user_id: asha, plan_id: plan.id, payment_id: payment.id, validity_days: plan.validity_days, status: 'active', starts_at: now, expires_at: new Date(now.getTime() + plan.validity_days * DAY),
+  })
+
+  // Each Fan of the Day slot is one Indian calendar day. Kiran is today's Fan of the Day.
+  for (let n = 0; n <= 10; n++) {
+    const date = day(n)
+    const slot = await db.insert('fan_of_day_slots', { slot_date: date, label: 'Full day', starts_at: istMidnight(date), ends_at: istMidnight(day(n + 1)), price: 49900, is_active: true })
+    if (n === 0) {
+      await db.insert('fan_of_day_bookings', {
+        slot_id: slot.id, user_id: kiran, payment_id: null, message: 'Arjun anna fans, see you at the first show!', status: 'confirmed', live_slot: slot.id,
+        hold_expires_at: null, status_reason: null, start_notified: true,
+      })
+    }
+  }
+
+  const channel = await db.insert('youtube_channels', {
+    name: 'YouTube Movies (demo link)', url: 'https://www.youtube.com/@youtubemovies', description: 'Replace with approved official channels', is_featured: false, is_active: true, sort_order: 0,
+  })
+  await db.insert('youtube_videos', {
+    channel_id: channel.id, movie_id: null, title: 'Demo video link', url: 'https://www.youtube.com/feed/trending', language: 'te', availability: 'available', is_featured: false, is_active: true,
+  })
+  await db.insert('tv_channels', {
+    name: 'Demo TV', url: 'https://example.com', domains: ['example.com'], language: 'te', description: 'Replace with approved official channels', is_featured: false, is_active: true, sort_order: 0,
+  })
+  const shortcuts = [
+    ['Latest trailers', 'తాజా ట్రైలర్‌లు', 'latest+telugu+movie+trailers'], ['New songs', 'కొత్త పాటలు', 'latest+telugu+songs'],
+    ['Movie reviews', 'సినిమా సమీక్షలు', 'telugu+movie+reviews'], ['Interviews', 'ఇంటర్వ్యూలు', 'telugu+cinema+interviews'],
+  ]
+  for (const [i, [title, titleTe, q]] of shortcuts.entries()) {
+    await db.insert('youtube_shortcuts', { title, title_te: titleTe, url: `https://www.youtube.com/results?search_query=${q}`, is_active: true, sort_order: i + 1 })
+  }
+  // The client will supply the real links. These only show how the section looks.
+  const live = [
+    ['tv', 'Demo news channel', 'Replace with a free live TV link from the client', 'https://example.com/tv/news', 'te', 1],
+    ['tv', 'Demo movie channel', 'Replace with a free live TV link from the client', 'https://example.com/tv/movies', 'te', 2],
+    ['ott', 'Demo free movies', 'Replace with a free OTT link from the client', 'https://example.com/ott', 'te', 1],
+    ['fm', 'Demo FM 98.3', 'Replace with a live FM link from the client', 'https://example.com/fm/983', 'te', 1],
+    ['fm', 'Demo FM 104', 'Replace with a live FM link from the client', 'https://example.com/fm/104', 'hi', 2],
+  ]
+  for (const [kind, name, description, url, language, sortOrder] of live) {
+    await db.insert('live_links', { id: newId(), kind, name, description, url, language, is_active: true, sort_order: sortOrder })
+  }
+  console.log('Demo data added. Sign in as +919000000001 (Super Admin), 2 (moderator), 3 (editor), or 11 and 12 (fans). The code is 123456.')
+}
+
+await seed()
+await close()
+process.exit(0)

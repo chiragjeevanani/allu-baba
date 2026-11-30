@@ -49,9 +49,9 @@ export async function saveUpload(ownerId, purpose, buffer) {
   const key = `${kind}/${id.slice(0, 2)}/${id}.${ext}`
   await storage.put(key, output, mime)
   try {
-    await db.query(
-      `INSERT INTO media_assets (id, owner_id, purpose, kind, mime, size_bytes, width, height, storage_key, is_public) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-      [id, ownerId, purpose, kind, mime, output.length, width, height, key, purpose !== 'post'])
+    await db.insert('media_assets', {
+      id, owner_id: ownerId, purpose, kind, mime, size_bytes: output.length, width, height, storage_key: key, is_public: purpose !== 'post', status: 'uploaded',
+    })
   } catch (e) {
     await storage.remove(key).catch(() => {})
     throw e
@@ -62,22 +62,21 @@ export async function saveUpload(ownerId, purpose, buffer) {
 /** Claims an upload for one use. It must belong to this user, match the purpose and be unused. */
 export async function attachMedia(tx, ownerId, mediaId, purpose) {
   if (!mediaId) return null
-  const row = await tx.one(
-    "UPDATE media_assets SET status = 'attached' WHERE id = $1 AND owner_id = $2 AND purpose = $3 AND status = 'uploaded' RETURNING id, kind",
-    [mediaId, ownerId, purpose])
+  const row = await tx.change('media_assets', { id: mediaId, owner_id: ownerId, purpose, status: 'uploaded' }, { $set: { status: 'attached' } })
   if (!row) throw badRequest('This upload is missing or has already been used. Please upload the file again.', 'INVALID_MEDIA')
   return row
 }
-export const releaseMedia = (tx, mediaId) => mediaId && tx.query("UPDATE media_assets SET status = 'removed' WHERE id = $1", [mediaId])
+export const releaseMedia = (tx, mediaId) => mediaId && tx.update('media_assets', { id: mediaId }, { $set: { status: 'removed' } })
 
 /** Deletes removed files, and uploads that were never used within a day. Run by the scheduler. */
 export async function cleanMedia() {
-  const rows = await db.many(
-    "SELECT id, storage_key FROM media_assets WHERE status = 'removed' OR (status = 'uploaded' AND created_at < now() - interval '1 day') LIMIT 200")
+  const rows = await db.find('media_assets', {
+    $or: [{ status: 'removed' }, { status: 'uploaded', created_at: { $lt: new Date(Date.now() - 86_400_000) } }],
+  }, { limit: 200 })
   for (const m of rows) {
     try {
       // The row goes first and only if still unused, so a file that was just attached is never deleted.
-      const gone = await db.one("DELETE FROM media_assets WHERE id = $1 AND status <> 'attached' RETURNING id", [m.id])
+      const gone = await db.remove('media_assets', { id: m.id, status: { $ne: 'attached' } })
       if (gone) await storage.remove(m.storage_key)
     } catch (e) {
       log('error', 'media cleanup failed', { mediaId: m.id, error: e.message })

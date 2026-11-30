@@ -7,8 +7,8 @@ const optional = z.string().optional().transform((v) => v || undefined)
 
 const schema = z.object({
   PORT: z.coerce.number().default(4000),
-  DATABASE_URL: z.string().min(1),
-  DATABASE_SSL: z.enum(['true', 'false']).default('false'),
+  MONGODB_URI: z.string().regex(/^mongodb(\+srv)?:\/\//, 'Use a mongodb:// or mongodb+srv:// connection string'),
+  MONGODB_DB: z.string().regex(/^[\w-]{1,60}$/).default('allu_baba'),
   PUBLIC_API_URL: z.url(),
   CORS_ORIGINS: z.string().default(''),
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(0),

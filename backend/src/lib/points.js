@@ -1,35 +1,47 @@
 import { db, lockUser, transaction } from '../db/index.js'
-import { badRequest, setting } from './util.js'
+import { badRequest, setting, startOfTodayIST } from './util.js'
 import { notify } from './notify.js'
 
-export const balanceOf = async (userId, tx = db) =>
-  (await tx.one('SELECT COALESCE(sum(delta), 0) AS balance FROM points_ledger WHERE user_id = $1', [userId])).balance
+/** The ledger's totals for one user: balance, plus earned points past expiry (due) and everything spent (used). */
+async function totals(userId, tx = db) {
+  const [t] = await tx.aggregate('points_ledger', [
+    { $match: { user_id: userId } },
+    {
+      $group: {
+        _id: null,
+        balance: { $sum: '$delta' },
+        due: { $sum: { $cond: [{ $and: [{ $gt: ['$delta', 0] }, { $ne: ['$expires_at', null] }, { $lte: ['$expires_at', '$$NOW'] }] }, '$delta', 0] } },
+        used: { $sum: { $cond: [{ $lt: ['$delta', 0] }, { $multiply: ['$delta', -1] }, 0] } },
+      },
+    },
+  ])
+  return { balance: t?.balance ?? 0, due: t?.due ?? 0, used: t?.used ?? 0 }
+}
+
+export const balanceOf = async (userId, tx = db) => (await totals(userId, tx)).balance
 
 /**
  * Adds one ledger entry. Returns null when the reference was already used, so retries never pay twice.
- * The user row is locked first, so two requests cannot spend the same points.
+ * The user is locked first, so two requests cannot spend the same points.
  */
 export async function addEntry(tx, { userId, type, delta, reference, reason, ruleKey, actorId, reversesId, expiresAt, allowNegative }) {
   await lockUser(tx, userId)
   if (delta < 0 && !allowNegative && (await balanceOf(userId, tx)) + delta < 0) {
     throw badRequest('There are not enough points for this.', 'INSUFFICIENT_POINTS')
   }
-  const row = await tx.one(
-    `INSERT INTO points_ledger (user_id, entry_type, delta, rule_key, reference, reason, reverses_id, actor_id, expires_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (user_id, reference) DO NOTHING RETURNING *`,
-    [userId, type, delta, ruleKey, reference, reason, reversesId, actorId, expiresAt])
+  const row = await tx.insertIfNew('points_ledger', { user_id: userId, reference }, {
+    entry_type: type, delta, rule_key: ruleKey ?? null, reason, reverses_id: reversesId ?? null, actor_id: actorId ?? null, expires_at: expiresAt ?? null,
+  })
   if (row) await notify(tx, userId, 'points', { delta: delta > 0 ? `+${delta}` : delta, reason }, `points:${row.id}`)
   return row
 }
 
 /** Awards a configured rule if it is active, the account is in good standing and the daily limit allows it. */
 export async function award(tx, userId, ruleKey, subject) {
-  const rule = await tx.one('SELECT * FROM points_rules WHERE key = $1 AND is_active AND points > 0', [ruleKey])
+  const rule = await tx.one('points_rules', { key: ruleKey, is_active: true, points: { $gt: 0 } })
   if (!rule) return null
   if ((await lockUser(tx, userId))?.status !== 'active') return null
-  const { used } = await tx.one(
-    `SELECT count(*) AS used FROM points_ledger WHERE user_id = $1 AND rule_key = $2 AND entry_type = 'earned'
-       AND created_at >= date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'`, [userId, ruleKey])
+  const used = await tx.count('points_ledger', { user_id: userId, rule_key: ruleKey, entry_type: 'earned', created_at: { $gte: startOfTodayIST() } })
   if (used >= rule.daily_limit) return null
   return addEntry(tx, {
     userId, type: 'earned', delta: rule.points, ruleKey, reference: `${ruleKey}:${subject}`, reason: rule.description,
@@ -40,15 +52,15 @@ export async function award(tx, userId, ruleKey, subject) {
 /** Settles a referral when the invited user completes the configured qualifying event. */
 export async function qualifyReferral(tx, inviteeId, event) {
   if ((await setting('referral_qualifying_event', tx)) !== event) return
-  const referral = await tx.one('SELECT * FROM referrals WHERE invitee_id = $1 AND qualified_at IS NULL FOR UPDATE', [inviteeId])
+  // Setting qualified_at claims the referral, so it is only settled once.
+  const referral = await tx.change('referrals', { invitee_id: inviteeId, qualified_at: null }, { $set: { qualified_at: new Date() } })
   if (!referral || !['pending', 'review'].includes(referral.status)) return
-  await tx.query('UPDATE referrals SET qualified_at = now() WHERE id = $1', [referral.id])
   // Flagged referrals stay in review until an admin decides.
   if (referral.status === 'pending') await rewardReferral(tx, referral)
 }
 
 export async function rewardReferral(tx, referral) {
-  await tx.query("UPDATE referrals SET status = 'rewarded' WHERE id = $1", [referral.id])
+  await tx.update('referrals', { id: referral.id }, { $set: { status: 'rewarded' } })
   await award(tx, referral.inviter_id, 'referral_rewarded', referral.id)
   await notify(tx, referral.inviter_id, 'referral', { status: 'rewarded' }, `referral:${referral.id}:rewarded`)
 }
@@ -58,16 +70,11 @@ export async function rewardReferral(tx, referral) {
  * of the points past their expiry date after all earlier debits.
  */
 export async function expirePoints() {
-  const users = await db.many(
-    `SELECT user_id FROM points_ledger GROUP BY user_id
-     HAVING COALESCE(sum(delta) FILTER (WHERE delta > 0 AND expires_at <= now()), 0) > COALESCE(-sum(delta) FILTER (WHERE delta < 0), 0)`)
-  for (const { user_id: userId } of users) {
+  const candidates = await db.distinct('points_ledger', 'user_id', { delta: { $gt: 0 }, expires_at: { $lte: new Date() } })
+  for (const userId of candidates) {
     await transaction(async (tx) => {
       await lockUser(tx, userId)
-      const t = await tx.one(
-        `SELECT COALESCE(sum(delta) FILTER (WHERE delta > 0 AND expires_at <= now()), 0) AS due,
-                COALESCE(-sum(delta) FILTER (WHERE delta < 0), 0) AS used, sum(delta) AS balance
-         FROM points_ledger WHERE user_id = $1`, [userId])
+      const t = await totals(userId, tx)
       const amount = Math.min(t.due - t.used, t.balance)
       if (amount > 0) {
         await addEntry(tx, { userId, type: 'expired', delta: -amount, reference: `expiry:${t.due}:${t.used}`, reason: 'Points expired' })

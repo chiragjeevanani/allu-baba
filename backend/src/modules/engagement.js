@@ -14,62 +14,76 @@ const p = api('points')
 export const pointsRouter = p.router
 p.get('/points', { summary: 'Your balance, ways to earn and available rewards', auth: 'member' }, async ({ user }) => ({
   balance: await balanceOf(user.id),
-  rules: await db.many('SELECT key, description, description_te, points, daily_limit, expiry_days FROM points_rules WHERE is_active AND points > 0 ORDER BY key'),
-  rewards: await db.many('SELECT id, name, name_te, description, cost FROM points_rewards WHERE is_active ORDER BY cost'),
+  rules: (await db.find('points_rules', { is_active: true, points: { $gt: 0 } }, { sort: { key: 1 } }))
+    .map((x) => ({ key: x.key, description: x.description, description_te: x.description_te, points: x.points, daily_limit: x.daily_limit, expiry_days: x.expiry_days })),
+  rewards: (await db.find('points_rewards', { is_active: true }, { sort: { cost: 1 } }))
+    .map((x) => ({ id: x.id, name: x.name, name_te: x.name_te, description: x.description, cost: x.cost })),
 }))
 p.get('/points/history', { summary: 'Your points history', auth: 'member', query: pageQuery, paginated: true }, ({ user, query }) =>
-  paginate('SELECT id, entry_type, delta, reason, expires_at, created_at FROM points_ledger WHERE user_id = $1 ORDER BY created_at DESC, id', [user.id], query))
+  paginate('points_ledger', { user_id: user.id }, query, {
+    map: (rows) => rows.map((x) => ({ id: x.id, entry_type: x.entry_type, delta: x.delta, reason: x.reason, expires_at: x.expires_at, created_at: x.created_at })),
+  }))
 p.post('/points/redemptions', {
   summary: 'Spend points on a reward. Staff complete the request.', auth: 'contributor', limit: 'strict', status: 201,
   body: z.object({ reward_id: id, idempotency_key: text(100, 8) }),
 }, ({ user, body }) => transaction(async (tx) => {
   await lockUser(tx, user.id)
   const reference = `redeem:${body.idempotency_key}`
-  const previous = await tx.one('SELECT r.id, r.status, r.cost FROM points_redemptions r JOIN points_ledger l ON l.id = r.ledger_id WHERE l.user_id = $1 AND l.reference = $2', [user.id, reference])
-  if (previous) return previous
-  const reward = await tx.one('SELECT * FROM points_rewards WHERE id = $1 AND is_active', [body.reward_id])
+  const spent = await tx.one('points_ledger', { user_id: user.id, reference })
+  const previous = spent && await tx.one('points_redemptions', { ledger_id: spent.id })
+  if (previous) return { id: previous.id, status: previous.status, cost: previous.cost }
+  const reward = await tx.one('points_rewards', { id: body.reward_id, is_active: true })
   if (!reward) throw notFound('Reward')
   const entry = await addEntry(tx, { userId: user.id, type: 'redeemed', delta: -reward.cost, reference, reason: reward.name })
-  return tx.one('INSERT INTO points_redemptions (user_id, reward_id, ledger_id, cost) VALUES ($1,$2,$3,$4) RETURNING id, status, cost', [user.id, reward.id, entry.id, reward.cost])
+  const row = await tx.insert('points_redemptions', { user_id: user.id, reward_id: reward.id, ledger_id: entry.id, cost: reward.cost, status: 'requested', note: '', processed_by: null })
+  return { id: row.id, status: row.status, cost: row.cost }
 }))
 
 // ── Referrals ──
 const f = api('referrals')
 export const referralsRouter = f.router
 f.get('/referrals', { summary: 'Your code and the status of people you invited', auth: 'member', query: pageQuery, paginated: true }, async ({ user, query }) => ({
-  code: (await db.one('SELECT referral_code FROM users WHERE id = $1', [user.id])).referral_code,
-  totals: await db.one("SELECT count(*) AS invited, count(*) FILTER (WHERE status = 'rewarded') AS rewarded FROM referrals WHERE inviter_id = $1", [user.id]),
+  code: (await db.one('users', { id: user.id })).referral_code,
+  totals: {
+    invited: await db.count('referrals', { inviter_id: user.id }),
+    rewarded: await db.count('referrals', { inviter_id: user.id, status: 'rewarded' }),
+  },
   // Inviters see "pending" while a referral is in review, so the fraud checks stay private.
-  ...await paginate(
-    `SELECT r.id, x.display_name AS name, CASE WHEN r.status = 'review' THEN 'pending' ELSE r.status END AS status, r.created_at
-     FROM referrals r JOIN user_profiles x ON x.user_id = r.invitee_id WHERE r.inviter_id = $1 ORDER BY r.created_at DESC, r.id`, [user.id], query),
+  ...await paginate('referrals', { inviter_id: user.id }, query, {
+    map: async (rows) => {
+      const names = new Map((await db.find('user_profiles', { user_id: { $in: rows.map((r) => r.invitee_id) } })).map((x) => [x.user_id, x.display_name]))
+      return rows.map((r) => ({ id: r.id, name: names.get(r.invitee_id), status: r.status === 'review' ? 'pending' : r.status, created_at: r.created_at }))
+    },
+  }),
 }))
 
 // ── Notifications ──
 const n = api('notifications')
 export const notificationsRouter = n.router
 n.get('/notifications', { summary: 'Your notifications', auth: 'user', query: pageQuery, paginated: true }, async ({ user, query }) => ({
-  unread: (await db.one('SELECT count(*) AS total FROM notifications WHERE user_id = $1 AND in_app AND read_at IS NULL', [user.id])).total,
-  ...await paginate('SELECT id, category, type, title, body, data, read_at, created_at FROM notifications WHERE user_id = $1 AND in_app ORDER BY created_at DESC, id', [user.id], query),
+  unread: await db.count('notifications', { user_id: user.id, in_app: true, read_at: null }),
+  ...await paginate('notifications', { user_id: user.id, in_app: true }, query, {
+    map: (rows) => rows.map((x) => ({ id: x.id, category: x.category, type: x.type, title: x.title, body: x.body, data: x.data, read_at: x.read_at, created_at: x.created_at })),
+  }),
 }))
 n.post('/notifications/read', { summary: 'Mark one notification as read, or all of them', auth: 'user', body: z.object({ id: id.optional() }) }, async ({ user, body }) => {
-  await db.query('UPDATE notifications SET read_at = now() WHERE user_id = $1 AND read_at IS NULL AND ($2::uuid IS NULL OR id = $2)', [user.id, body.id ?? null])
+  await db.updateMany('notifications', { user_id: user.id, read_at: null, ...(body.id && { id: body.id }) }, { $set: { read_at: new Date() } })
 })
 n.get('/notifications/preferences', { summary: 'Your notification choices. Essential messages cannot be turned off.', auth: 'user' }, async ({ user }) => {
-  const saved = Object.fromEntries((await db.many('SELECT * FROM notification_preferences WHERE user_id = $1', [user.id])).map((x) => [x.category, x]))
+  const saved = Object.fromEntries((await db.find('notification_preferences', { user_id: user.id })).map((x) => [x.category, x]))
   return { items: Object.entries(CATEGORIES).map(([category, { essential }]) => ({ category, essential, in_app: essential || (saved[category]?.in_app ?? true), push: essential || (saved[category]?.push ?? true) })) }
 })
 n.put('/notifications/preferences/:category', {
   summary: 'Change one notification choice', auth: 'user', params: z.object({ category: z.enum(Object.keys(CATEGORIES)) }), body: z.object({ in_app: z.boolean(), push: z.boolean() }),
 }, async ({ user, params, body }) => {
   if (CATEGORIES[params.category].essential) throw badRequest('These messages are essential, so they cannot be turned off.')
-  await db.query(`INSERT INTO notification_preferences VALUES ($1,$2,$3,$4) ON CONFLICT (user_id, category) DO UPDATE SET in_app = EXCLUDED.in_app, push = EXCLUDED.push`,
-    [user.id, params.category, body.in_app, body.push])
+  await db.change('notification_preferences', { user_id: user.id, category: params.category },
+    { $set: { in_app: body.in_app, push: body.push }, $setOnInsert: { created_at: new Date() } }, { upsert: true })
 })
 n.put('/notifications/device', { summary: "Register this device's Firebase token", auth: 'user', body: z.object({ token: text(4096, 20) }) }, async ({ user, body }) => {
   // A shared phone belongs to whoever signed in last, so nobody gets another person's alerts.
-  await db.query('INSERT INTO device_tokens (token, user_id, session_id) VALUES ($1,$2,$3) ON CONFLICT (token) DO UPDATE SET user_id = EXCLUDED.user_id, session_id = EXCLUDED.session_id',
-    [body.token, user.id, user.session_id])
+  await db.change('device_tokens', { token: body.token },
+    { $set: { user_id: user.id, session_id: user.session_id }, $setOnInsert: { created_at: new Date() } }, { upsert: true })
 })
 
 // ── Media ──
@@ -104,7 +118,7 @@ m.get('/media/:id', {
   summary: 'Get a file. Post media needs the signed link returned with the post.', params: idParams,
   query: z.object({ exp: z.string().max(20).optional(), sig: z.string().max(100).optional() }),
 }, async ({ req, res, params, query }) => {
-  const asset = await db.one("SELECT * FROM media_assets WHERE id = $1 AND status <> 'removed'", [params.id])
+  const asset = await db.one('media_assets', { id: params.id, status: { $ne: 'removed' } })
   if (!asset || (!asset.is_public && !signatureValid(asset.id, query.exp, query.sig))) throw notFound('File')
   res.set({
     'Content-Type': asset.mime, 'X-Content-Type-Options': 'nosniff', 'Accept-Ranges': 'bytes', 'Cross-Origin-Resource-Policy': 'cross-origin',
@@ -130,19 +144,23 @@ m.get('/media/:id', {
 // ── App settings ──
 const s = api('app')
 export const appRouter = s.router
-s.get('/app/bootstrap', { summary: 'Public settings, languages, active banners and text changes, for when an app starts' }, async () => ({
-  settings: Object.fromEntries((await db.many('SELECT key, value FROM app_settings WHERE is_public')).map((x) => [x.key, x.value])),
-  languages: await db.many('SELECT code, name, native_name FROM languages WHERE ui_enabled ORDER BY sort_order'),
-  banners: (await db.many(
-    'SELECT id, title, title_te, link_url, media_id FROM banners WHERE is_active AND (starts_at IS NULL OR starts_at <= now()) AND (ends_at IS NULL OR ends_at > now()) ORDER BY sort_order, id LIMIT 10'))
-    .map(({ media_id: media, ...b }) => ({ ...b, image_url: publicMediaUrl(media) })),
-  strings: (await db.many('SELECT language, key, value FROM language_strings')).reduce((all, x) => { (all[x.language] ??= {})[x.key] = x.value; return all }, {}),
-}))
+s.get('/app/bootstrap', { summary: 'Public settings, languages, active banners and text changes, for when an app starts' }, async () => {
+  const now = new Date()
+  return {
+    settings: Object.fromEntries((await db.find('app_settings', { is_public: true })).map((x) => [x.key, x.value])),
+    languages: (await db.find('languages', { ui_enabled: true }, { sort: { sort_order: 1 } })).map((l) => ({ code: l.code, name: l.name, native_name: l.native_name })),
+    banners: (await db.find('banners', {
+      is_active: true, $and: [{ $or: [{ starts_at: null }, { starts_at: { $lte: now } }] }, { $or: [{ ends_at: null }, { ends_at: { $gt: now } }] }],
+    }, { sort: { sort_order: 1, id: 1 }, limit: 10 }))
+      .map((b) => ({ id: b.id, title: b.title, title_te: b.title_te, link_url: b.link_url ?? null, image_url: publicMediaUrl(b.media_id) })),
+    strings: (await db.find('language_strings')).reduce((all, x) => { (all[x.language] ??= {})[x.key] = x.value; return all }, {}),
+  }
+})
 s.get('/app/legal/:slug', {
   summary: 'A legal page. Falls back to English if there is no translation.',
   params: z.object({ slug: text(40) }), query: z.object({ language: text(5).default('en') }),
 }, async ({ params, query }) => {
-  const row = await db.one("SELECT slug, language, title, body, updated_at FROM legal_pages WHERE slug = $1 AND language IN ($2, 'en') ORDER BY (language = $2) DESC LIMIT 1", [params.slug, query.language])
+  const row = await db.one('legal_pages', { slug: params.slug, language: query.language }) ?? await db.one('legal_pages', { slug: params.slug, language: 'en' })
   if (!row) throw notFound('Page')
-  return row
+  return { slug: row.slug, language: row.language, title: row.title, body: row.body, updated_at: row.updated_at }
 })

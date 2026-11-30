@@ -1,53 +1,94 @@
 import { z } from 'zod'
-import { db, transaction } from '../db/index.js'
+import { db, isDuplicate, newId, transaction } from '../db/index.js'
 import { attachMedia, publicMediaUrl, releaseMedia } from '../lib/media.js'
 import { notify } from '../lib/notify.js'
+import { VISIBLE_ACCOUNT } from '../lib/people.js'
 import { api } from '../lib/route.js'
 import { currentSubscription } from './payments.js'
-import { audit, badRequest, conflict, filters, forbidden, id, idParams, like, notFound, pageQuery, paginate, reasonBody, setting, text } from '../lib/util.js'
+import { audit, badRequest, byId, conflict, forbidden, id, idParams, like, notFound, pageQuery, paginate, paginatePipeline, reasonBody, setting, text, where } from '../lib/util.js'
 
 const r = api('fan-clubs')
 export default r.router
 
 export const CLUB_PERMISSIONS = ['publish', 'members', 'content']
-const CLUB = `SELECT c.id, c.name, c.description, c.rules, c.category, c.celebrity_id, c.movie_id, c.cover_media_id, c.visibility, c.status, c.is_official, c.review_reason, c.created_at,
-  (SELECT count(*) FROM fan_club_members m WHERE m.club_id = c.id AND m.status = 'active') AS member_count,
-  (SELECT jsonb_build_object('role', m.role, 'status', m.status, 'permissions', m.permissions) FROM fan_club_members m WHERE m.club_id = c.id AND m.user_id = $1) AS membership
-  FROM fan_clubs c`
-const toClub = ({ cover_media_id: cover, ...c }) => ({ ...c, cover_url: publicMediaUrl(cover) })
+
+// Club names are unique unless a club was rejected, and each star has one official club at most.
+// name_key and official_key are only set while those rules apply, and unique indexes enforce them.
+export const clubKeys = (club) => (club.status === 'rejected'
+  ? { $unset: { name_key: '', official_key: '' } }
+  : { $set: { name_key: club.name.toLowerCase(), ...(club.is_official && club.celebrity_id && { official_key: club.celebrity_id }) } })
 
 const SUPER_NOTE = 'Hidden by a super member: '
 const ADMIN_NOTE = 'Hidden by a club admin: '
+const startsWith = (prefix) => ({ $regex: `^${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}` })
+const HIDDEN_BY_CLUB = { $or: [{ moderation_note: startsWith(ADMIN_NOTE) }, { moderation_note: startsWith(SUPER_NOTE) }] }
+
+/** The club fields the apps show, with member count and the viewer's membership. */
+async function shapeClubs(clubs, viewerId, tx = db) {
+  const ids = clubs.map((c) => c.id)
+  const [counts, mine] = await Promise.all([
+    tx.aggregate('fan_club_members', [{ $match: { club_id: { $in: ids }, status: 'active' } }, { $group: { _id: '$club_id', n: { $sum: 1 } } }]),
+    viewerId ? tx.find('fan_club_members', { club_id: { $in: ids }, user_id: viewerId }) : [],
+  ])
+  const countOf = new Map(counts.map((x) => [x._id, x.n]))
+  return clubs.map((c) => {
+    const m = mine.find((x) => x.club_id === c.id)
+    return {
+      id: c.id, name: c.name, description: c.description, rules: c.rules, category: c.category, celebrity_id: c.celebrity_id ?? null, movie_id: c.movie_id ?? null,
+      visibility: c.visibility, status: c.status, is_official: Boolean(c.is_official), review_reason: c.review_reason ?? null, created_at: c.created_at,
+      member_count: countOf.get(c.id) ?? 0, membership: m ? { role: m.role, status: m.status, permissions: m.permissions } : null, cover_url: publicMediaUrl(c.cover_media_id),
+    }
+  })
+}
 
 async function getClub(user, clubId) {
-  const row = await db.one(`${CLUB} WHERE c.id = $2 AND (c.status = 'approved' OR c.created_by = $1)`, [user?.id ?? null, clubId])
-  if (!row) throw notFound('Fan club')
+  const found = await db.one('fan_clubs', { id: clubId, $or: [{ status: 'approved' }, { created_by: user?.id ?? null }] })
+  if (!found) throw notFound('Fan club')
+  const [row] = await shapeClubs([found], user?.id)
   // Tells the apps which buttons to show. The API checks these again when they're used.
   const plan = user && await currentSubscription(user.id)
   const member = row.membership?.status === 'active'
   const admin = member && row.membership.role === 'admin'
   const required = await setting('club_posting_requires_subscription')
-  return { ...toClub(row), viewer: { can_post: member && (admin || !required || Boolean(plan?.can_post_in_clubs)), can_hide: member && !admin && Boolean(plan?.can_hide_club_posts) } }
+  return { ...row, viewer: { can_post: member && (admin || !required || Boolean(plan?.can_post_in_clubs)), can_hide: member && !admin && Boolean(plan?.can_hide_club_posts) } }
 }
 
 /** Confirms that the caller is an active admin of this exact club, with the permission needed. */
 async function requireClubAdmin(tx, user, clubId, permission) {
-  const row = await tx.one(
-    `SELECT c.name FROM fan_club_members m JOIN fan_clubs c ON c.id = m.club_id WHERE m.club_id = $1 AND m.user_id = $2
-       AND m.role = 'admin' AND m.status = 'active' AND $3 = ANY(m.permissions) AND c.status = 'approved'`, [clubId, user.id, permission])
-  if (!row) throw forbidden('You do not have permission to manage this in the club.')
-  return row
+  const member = await tx.one('fan_club_members', { club_id: clubId, user_id: user.id, role: 'admin', status: 'active', permissions: permission })
+  const club = member && await tx.one('fan_clubs', { id: clubId, status: 'approved' })
+  if (!club) throw forbidden('You do not have permission to manage this in the club.')
+  return club
 }
+
+/** An active member of an approved club, or null. */
+async function activeMember(tx, clubId, userId) {
+  const member = await tx.one('fan_club_members', { club_id: clubId, user_id: userId, status: 'active' })
+  return member && await tx.exists('fan_clubs', { id: clubId, status: 'approved' }) ? member : null
+}
+
+/** Clubs sorted by member count, most first. */
+const byMembers = (match) => [
+  { $match: match },
+  { $lookup: { from: 'fan_club_members', localField: 'id', foreignField: 'club_id', as: 'm', pipeline: [{ $match: { status: 'active' } }, { $project: { _id: 1 } }] } },
+  { $addFields: { member_total: { $size: '$m' } } },
+  { $sort: { member_total: -1, name: 1, id: 1 } },
+  { $project: { m: 0, member_total: 0 } },
+]
 
 r.get('/fan-clubs', {
   summary: 'Browse clubs, or only the ones you belong to', paginated: true,
   query: pageQuery.extend({ q: text(80, 0).optional(), category: z.enum(['celebrity', 'film', 'topic']).optional(), mine: z.enum(['true', 'false']).optional() }),
 }, async ({ user, query }) => {
-  const f = filters([user?.id ?? null]).add('(c.name ILIKE ? OR c.description ILIKE ?)', like(query.q)).add('c.category = ?', query.category)
-  if (query.mine === 'true') f.raw("((c.status <> 'suspended' AND c.created_by = $1) OR (c.status = 'approved' AND EXISTS (SELECT 1 FROM fan_club_members m WHERE m.club_id = c.id AND m.user_id = $1 AND m.status IN ('active','pending'))))")
-  else f.raw("c.status = 'approved'")
-  const page = await paginate(`${CLUB} ${f.sql} ORDER BY member_count DESC, c.name, c.id`, f.params, query)
-  return { ...page, items: page.items.map(toClub) }
+  const q = like(query.q)
+  const match = { $and: [where({ category: query.category }), q ? { $or: [{ name: q }, { description: q }] } : {}] }
+  if (query.mine === 'true') {
+    const joined = user ? await db.distinct('fan_club_members', 'club_id', { user_id: user.id, status: { $in: ['active', 'pending'] } }) : []
+    match.$and.push({ $or: [{ status: { $ne: 'suspended' }, created_by: user?.id ?? null }, { status: 'approved', id: { $in: joined } }] })
+  } else {
+    match.$and.push({ status: 'approved' })
+  }
+  return paginatePipeline('fan_clubs', byMembers(match), query, { map: (rows) => shapeClubs(rows, user?.id) })
 })
 
 r.get('/fan-clubs/:id', { summary: 'View a club. Posts in private clubs are only shown to members.', params: idParams }, ({ user, params }) => getClub(user, params.id))
@@ -59,42 +100,52 @@ r.post('/fan-clubs', {
     celebrity_id: id.optional(), movie_id: id.optional(), visibility: z.enum(['public', 'private']).default('public'), cover_media_id: id.optional(),
   }),
 }, async ({ user, body }) => {
-  const club = await transaction(async (tx) => {
-    if (await tx.one("SELECT 1 FROM fan_clubs WHERE lower(name) = lower($1) AND status <> 'rejected'", [body.name])) throw conflict('A club with this name already exists.', 'CLUB_EXISTS')
-    const { pending } = await tx.one("SELECT count(*) AS pending FROM fan_clubs WHERE created_by = $1 AND status = 'pending'", [user.id])
-    if (pending >= 3) throw conflict('You already have 3 clubs waiting for approval.')
-    await attachMedia(tx, user.id, body.cover_media_id, 'club_cover')
-    return tx.one(
-      `INSERT INTO fan_clubs (name, description, rules, category, celebrity_id, movie_id, visibility, cover_media_id, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
-      [body.name, body.description, body.rules, body.category, body.celebrity_id, body.movie_id, body.visibility, body.cover_media_id, user.id])
-  })
+  let club
+  try {
+    club = await transaction(async (tx) => {
+      if (await tx.exists('fan_clubs', { name_key: body.name.toLowerCase() })) throw conflict('A club with this name already exists.', 'CLUB_EXISTS')
+      if (await tx.count('fan_clubs', { created_by: user.id, status: 'pending' }) >= 3) throw conflict('You already have 3 clubs waiting for approval.')
+      await attachMedia(tx, user.id, body.cover_media_id, 'club_cover')
+      return tx.insert('fan_clubs', {
+        name: body.name, name_key: body.name.toLowerCase(), description: body.description, rules: body.rules, category: body.category,
+        celebrity_id: body.celebrity_id ?? null, movie_id: body.movie_id ?? null, visibility: body.visibility, cover_media_id: body.cover_media_id ?? null,
+        status: 'pending', is_official: false, review_reason: null, reviewed_by: null, reviewed_at: null, created_by: user.id,
+      })
+    })
+  } catch (e) {
+    if (isDuplicate(e)) throw conflict('A club with this name already exists.', 'CLUB_EXISTS')
+    throw e
+  }
   return getClub(user, club.id)
 })
 
 r.put('/fan-clubs/:id/membership', { summary: 'Join a public club, or ask to join a private one', auth: 'member', params: idParams }, ({ user, params }) => transaction(async (tx) => {
-  const club = await tx.one("SELECT id, name, visibility FROM fan_clubs WHERE id = $1 AND status = 'approved' FOR SHARE", [params.id])
+  const club = await tx.one('fan_clubs', { id: params.id, status: 'approved' })
   if (!club) throw notFound('Fan club')
   const status = club.visibility === 'public' ? 'active' : 'pending'
-  const current = await tx.one('SELECT status FROM fan_club_members WHERE club_id = $1 AND user_id = $2 FOR UPDATE', [club.id, user.id])
+  const current = await tx.one('fan_club_members', { club_id: club.id, user_id: user.id })
   if (current?.status === 'banned') throw forbidden('You cannot join this club.')
   if (current?.status === 'active' || current?.status === status) return { status: current.status }
-  const row = await tx.one(
-    `INSERT INTO fan_club_members (club_id, user_id, status) VALUES ($1,$2,$3)
-     ON CONFLICT (club_id, user_id) DO UPDATE SET status = EXCLUDED.status WHERE fan_club_members.status IN ('pending','rejected') RETURNING updated_at`, [club.id, user.id, status])
-  if (!row) throw conflict('Your membership has just changed. Please refresh.')
+  let row
+  if (current) {
+    row = await tx.change('fan_club_members', { club_id: club.id, user_id: user.id, status: { $in: ['pending', 'rejected'] } }, { $set: { status } })
+    if (!row) throw conflict('Your membership has just changed. Please refresh.')
+  } else {
+    row = await tx.insert('fan_club_members', { club_id: club.id, user_id: user.id, role: 'member', status, permissions: [] })
+  }
   if (status === 'pending') {
-    const admins = await tx.many("SELECT user_id FROM fan_club_members WHERE club_id = $1 AND role = 'admin' AND status = 'active' AND 'members' = ANY(permissions)", [club.id])
-    const { display_name: name } = await tx.one('SELECT display_name FROM user_profiles WHERE user_id = $1', [user.id])
-    await notify(tx, admins.map((x) => x.user_id), 'club_join_request', { name, club: club.name, clubId: club.id }, `join:${club.id}:${user.id}:${row.updated_at.getTime()}`)
+    const admins = await tx.distinct('fan_club_members', 'user_id', { club_id: club.id, role: 'admin', status: 'active', permissions: 'members' })
+    const { display_name: name } = await tx.one('user_profiles', { user_id: user.id })
+    await notify(tx, admins, 'club_join_request', { name, club: club.name, clubId: club.id }, `join:${club.id}:${user.id}:${row.updated_at.getTime()}`)
   }
   return { status }
 }))
 
 r.del('/fan-clubs/:id/membership', { summary: 'Leave a club or cancel your join request', auth: 'member', params: idParams }, ({ req, user, params }) => transaction(async (tx) => {
   // Bans stay on record, so leaving and rejoining cannot get around them.
-  const row = await tx.one("DELETE FROM fan_club_members WHERE club_id = $1 AND user_id = $2 AND status IN ('active','pending') RETURNING role", [params.id, user.id])
+  const row = await tx.one('fan_club_members', { club_id: params.id, user_id: user.id, status: { $in: ['active', 'pending'] } })
   if (!row) throw notFound('Membership')
+  await tx.remove('fan_club_members', { club_id: params.id, user_id: user.id })
   if (row.role === 'admin') await audit(tx, req, 'club.admin_left', 'club', params.id)
 }))
 
@@ -105,11 +156,21 @@ r.get('/fan-clubs/:id/members', {
   const club = await getClub(user, params.id)
   if (query.status !== 'active') await requireClubAdmin(db, user, params.id, 'members')
   else if (club.visibility === 'private' && club.membership?.status !== 'active') throw forbidden('Only members can see this list.')
-  const page = await paginate(
-    `SELECT m.role, m.status, m.permissions, p.user_id AS id, p.username, p.display_name, p.avatar_media_id
-     FROM fan_club_members m JOIN user_profiles p ON p.user_id = m.user_id JOIN users u ON u.id = m.user_id
-     WHERE m.club_id = $1 AND m.status = $2 AND u.status IN ('active','restricted') ORDER BY m.role, m.created_at, m.user_id`, [params.id, query.status], query)
-  return { ...page, items: page.items.map(({ avatar_media_id: av, ...m }) => ({ ...m, avatar_url: publicMediaUrl(av) })) }
+  return paginatePipeline('fan_club_members', [
+    { $match: { club_id: params.id, status: query.status } },
+    { $lookup: { from: 'users', localField: 'user_id', foreignField: 'id', as: 'account' } },
+    { $match: { 'account.status': VISIBLE_ACCOUNT.status } },
+    { $sort: { role: 1, created_at: 1, user_id: 1 } },
+    { $project: { account: 0 } },
+  ], query, {
+    map: async (rows) => {
+      const profiles = new Map((await db.find('user_profiles', { user_id: { $in: rows.map((m) => m.user_id) } })).map((p) => [p.user_id, p]))
+      return rows.map((m) => {
+        const p = profiles.get(m.user_id)
+        return { role: m.role, status: m.status, permissions: m.permissions, id: m.user_id, username: p?.username, display_name: p?.display_name, avatar_url: publicMediaUrl(p?.avatar_media_id) }
+      })
+    },
+  })
 })
 
 r.post('/fan-clubs/:id/members/:userId', {
@@ -119,18 +180,30 @@ r.post('/fan-clubs/:id/members/:userId', {
   const club = await requireClubAdmin(tx, user, params.id, 'members')
   const from = { approve: ['pending'], reject: ['pending'], remove: ['active'], ban: ['active', 'pending'], unban: ['banned'] }[body.action]
   const to = { approve: 'active', reject: 'rejected', ban: 'banned' }[body.action]
-  const keys = [params.id, params.userId, from]
-  const match = "WHERE club_id = $1 AND user_id = $2 AND status = ANY($3) AND role = 'member'"
-  const row = to
-    ? await tx.one(`UPDATE fan_club_members SET status = $4 ${match} RETURNING updated_at`, [...keys, to])
-    : await tx.one(`DELETE FROM fan_club_members ${match} RETURNING updated_at`, keys)
-  if (!row) throw conflict('This member cannot be changed that way.')
+  const match = { club_id: params.id, user_id: params.userId, status: { $in: from }, role: 'member' }
+  let changedAt
+  if (to) {
+    const row = await tx.change('fan_club_members', match, { $set: { status: to } })
+    changedAt = row?.updated_at
+  } else if (await tx.remove('fan_club_members', match)) {
+    changedAt = new Date()
+  }
+  if (!changedAt) throw conflict('This member cannot be changed that way.')
   if (body.action === 'approve' || body.action === 'reject') {
-    await notify(tx, params.userId, body.action === 'approve' ? 'club_joined' : 'club_join_rejected', { club: club.name, clubId: params.id }, `member:${params.id}:${params.userId}:${row.updated_at.getTime()}`)
+    await notify(tx, params.userId, body.action === 'approve' ? 'club_joined' : 'club_join_rejected', { club: club.name, clubId: params.id }, `member:${params.id}:${params.userId}:${changedAt.getTime()}`)
   }
   await audit(tx, req, `club.member_${body.action}`, 'club', params.id, body.reason, { userId: params.userId })
   return { status: to ?? 'none' }
 }))
+
+/** Records a decision on a post so it can be appealed, and tells the author. */
+async function recordPostAction(tx, actorId, authorId, postId, action, reason, notifyAs = action) {
+  const row = await tx.insert('moderation_actions', {
+    report_id: null, actor_id: actorId, subject_user_id: authorId, target_type: 'post', target_id: postId, action, reason,
+  })
+  await notify(tx, authorId, 'moderation', { action: notifyAs, reason, actionId: row.id }, `moderation:${row.id}`)
+  return row
+}
 
 r.post('/fan-clubs/:id/posts/:postId/moderate', {
   summary: 'Hide or restore a post in your club', auth: 'contributor', params: z.object({ id, postId: id }), body: reasonBody.extend({ action: z.enum(['hide', 'restore']) }),
@@ -138,13 +211,10 @@ r.post('/fan-clubs/:id/posts/:postId/moderate', {
   await requireClubAdmin(tx, user, params.id, 'content')
   // Club admins can restore what club admins or super members hid, never a platform moderator's decision.
   const row = body.action === 'hide'
-    ? await tx.one("UPDATE posts SET status = 'hidden', moderation_note = $3 WHERE id = $1 AND club_id = $2 AND status = 'published' RETURNING author_id", [params.postId, params.id, ADMIN_NOTE + body.reason])
-    : await tx.one("UPDATE posts SET status = 'published', moderation_note = NULL WHERE id = $1 AND club_id = $2 AND status = 'hidden' AND (moderation_note LIKE $3 OR moderation_note LIKE $4) RETURNING author_id",
-      [params.postId, params.id, `${ADMIN_NOTE}%`, `${SUPER_NOTE}%`])
+    ? await tx.change('posts', { id: params.postId, club_id: params.id, status: 'published' }, { $set: { status: 'hidden', moderation_note: ADMIN_NOTE + body.reason } })
+    : await tx.change('posts', { id: params.postId, club_id: params.id, status: 'hidden', ...HIDDEN_BY_CLUB }, { $set: { status: 'published', moderation_note: null } })
   if (!row) throw notFound('Post')
-  const action = await tx.one("INSERT INTO moderation_actions (actor_id, subject_user_id, target_type, target_id, action, reason) VALUES ($1,$2,'post',$3,$4,$5) RETURNING id",
-    [user.id, row.author_id, params.postId, body.action, body.reason])
-  await notify(tx, row.author_id, 'moderation', { action: body.action, reason: body.reason, actionId: action.id }, `moderation:${action.id}`)
+  await recordPostAction(tx, user.id, row.author_id, params.postId, body.action, body.reason)
   await audit(tx, req, `club.post_${body.action}`, 'post', params.postId, body.reason, { clubId: params.id })
   return { ok: true }
 }))
@@ -154,41 +224,42 @@ r.post('/fan-clubs/:id/posts/:postId/super-hide', {
   limit: 'strict', params: z.object({ id, postId: id }), body: reasonBody,
 }, ({ req, user, params, body }) => transaction(async (tx) => {
   if (!(await currentSubscription(user.id, tx))?.can_hide_club_posts) throw forbidden('Only super members can hide posts.', 'SUBSCRIPTION_REQUIRED')
-  const member = await tx.one(
-    "SELECT m.role FROM fan_club_members m JOIN fan_clubs c ON c.id = m.club_id WHERE m.club_id = $1 AND m.user_id = $2 AND m.status = 'active' AND c.status = 'approved'", [params.id, user.id])
-  if (!member) throw forbidden('Join this club first.')
-  const { today } = await tx.one(
-    "SELECT count(*) AS today FROM moderation_actions WHERE actor_id = $1 AND action = 'super_hide' AND created_at > now() - interval '1 day'", [user.id])
+  if (!(await activeMember(tx, params.id, user.id))) throw forbidden('Join this club first.')
+  const today = await tx.count('moderation_actions', { actor_id: user.id, action: 'super_hide', created_at: { $gt: new Date(Date.now() - 86_400_000) } })
   if (today >= await setting('super_hide_daily_limit', tx)) throw forbidden('You have hidden the most posts allowed today.', 'HIDE_LIMIT')
   // Super members can't hide their own posts, a club admin's posts or a staff member's posts.
-  const row = await tx.one(
-    `UPDATE posts p SET status = 'hidden', moderation_note = $4 WHERE p.id = $1 AND p.club_id = $2 AND p.status = 'published' AND p.author_id <> $3
-       AND NOT EXISTS (SELECT 1 FROM fan_club_members m WHERE m.club_id = p.club_id AND m.user_id = p.author_id AND m.role = 'admin')
-       AND NOT EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id = p.author_id) RETURNING author_id`, [params.postId, params.id, user.id, SUPER_NOTE + body.reason])
+  const post = await tx.one('posts', { id: params.postId, club_id: params.id, status: 'published', author_id: { $ne: user.id } })
+  const protectedAuthor = post && (await tx.exists('fan_club_members', { club_id: params.id, user_id: post.author_id, role: 'admin' })
+    || await tx.exists('user_roles', { user_id: post.author_id }))
+  if (!post || protectedAuthor) throw forbidden('You cannot hide this post.')
+  const row = await tx.change('posts', { id: post.id, status: 'published' }, { $set: { status: 'hidden', moderation_note: SUPER_NOTE + body.reason } })
   if (!row) throw forbidden('You cannot hide this post.')
-  const action = await tx.one("INSERT INTO moderation_actions (actor_id, subject_user_id, target_type, target_id, action, reason) VALUES ($1,$2,'post',$3,'super_hide',$4) RETURNING id",
-    [user.id, row.author_id, params.postId, body.reason])
-  await notify(tx, row.author_id, 'moderation', { action: 'hide', reason: body.reason, actionId: action.id }, `moderation:${action.id}`)
+  await recordPostAction(tx, user.id, row.author_id, params.postId, 'super_hide', body.reason, 'hide')
   await audit(tx, req, 'club.post_super_hide', 'post', params.postId, body.reason, { clubId: params.id })
   return { ok: true }
 }))
 
 r.get('/fan-clubs/:id/hidden-posts', { summary: 'Posts hidden by club admins or super members', auth: 'contributor', params: idParams, query: pageQuery, paginated: true }, async ({ user, params, query }) => {
   await requireClubAdmin(db, user, params.id, 'content')
-  return paginate(
-    `SELECT p.id, p.body, p.kind, p.moderation_note, p.created_at, x.display_name AS author FROM posts p JOIN user_profiles x ON x.user_id = p.author_id
-     WHERE p.club_id = $1 AND p.status = 'hidden' AND (p.moderation_note LIKE $2 OR p.moderation_note LIKE $3) ORDER BY p.created_at DESC, p.id`, [params.id, `${ADMIN_NOTE}%`, `${SUPER_NOTE}%`], query)
+  return paginate('posts', { club_id: params.id, status: 'hidden', ...HIDDEN_BY_CLUB }, query, {
+    map: async (rows) => {
+      const names = new Map((await db.find('user_profiles', { user_id: { $in: rows.map((p) => p.author_id) } })).map((p) => [p.user_id, p.display_name]))
+      return rows.map((p) => ({ id: p.id, body: p.body, kind: p.kind, moderation_note: p.moderation_note, created_at: p.created_at, author: names.get(p.author_id) }))
+    },
+  })
 })
 
 r.post('/fan-clubs/:id/admin-requests', { summary: 'Ask to become a club admin. A Super Admin decides.', auth: 'contributor', limit: 'strict', status: 201, params: idParams, body: z.object({ message: text(500, 0).default('') }) },
   async ({ user, params, body }) => {
-    const member = await db.one(
-      `SELECT m.role FROM fan_club_members m JOIN fan_clubs c ON c.id = m.club_id WHERE m.club_id = $1 AND m.user_id = $2 AND m.status = 'active' AND c.status = 'approved'`, [params.id, user.id])
+    const member = await activeMember(db, params.id, user.id)
     if (!member) throw forbidden('Join this club first.')
     if (member.role === 'admin') throw conflict('You are already an admin of this club.')
-    const row = await db.one('INSERT INTO club_admin_requests (club_id, user_id, message) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING id, status', [params.id, user.id, body.message])
+    // pending_key is only set while the request waits, so each member has one pending request per club.
+    const row = await db.insertIfNew('club_admin_requests', { pending_key: `${params.id}:${user.id}` }, {
+      club_id: params.id, user_id: user.id, message: body.message, status: 'pending', review_reason: null, reviewed_by: null, reviewed_at: null,
+    })
     if (!row) throw conflict('Your request is already waiting for review.')
-    return row
+    return { id: row.id, status: row.status }
   })
 
 // ── Super Admin ──
@@ -198,97 +269,133 @@ export const clubsAdminRouter = a.router
 a.post('/admin/clubs', {
   summary: "Create a star's official fan club. Fans who chose this star join it straight away.", permission: 'clubs', status: 201,
   body: z.object({ celebrity_id: id, name: text(80, 3), description: text(1000, 10), rules: text(2000, 0).default(''), cover_media_id: id.nullish() }),
-}, ({ req, user, body }) => transaction(async (tx) => {
-  if (!(await tx.one('SELECT 1 FROM celebrities WHERE id = $1', [body.celebrity_id]))) throw notFound('Celebrity')
-  if (body.cover_media_id) await attachMedia(tx, user.id, body.cover_media_id, 'catalogue')
-  const club = await tx.one(
-    `INSERT INTO fan_clubs (name, description, rules, category, celebrity_id, cover_media_id, visibility, status, is_official, created_by, reviewed_by, reviewed_at)
-     VALUES ($1,$2,$3,'celebrity',$4,$5,'public','approved',true,$6,$6,now()) RETURNING id`,
-    [body.name, body.description, body.rules, body.celebrity_id, body.cover_media_id ?? null, user.id])
-  const joined = await tx.many(
-    `INSERT INTO fan_club_members (club_id, user_id, status) SELECT $1, p.user_id, 'active' FROM user_profiles p JOIN users u ON u.id = p.user_id
-     WHERE p.fan_of_celebrity_id = $2 AND u.status <> 'deleted' ON CONFLICT DO NOTHING RETURNING user_id`, [club.id, body.celebrity_id])
-  await audit(tx, req, 'club.create_official', 'club', club.id, '', { celebrityId: body.celebrity_id, joined: joined.length })
-  return { id: club.id, joined: joined.length }
-}))
-
-a.get('/admin/clubs', { summary: 'List clubs of any status', permission: 'clubs', query: pageQuery.extend({ status: text(20, 0).optional(), q: text(80, 0).optional() }), paginated: true }, async ({ query }) => {
-  const f = filters().add('c.status = ?', query.status).add('c.name ILIKE ?', like(query.q))
-  const page = await paginate(
-    `SELECT c.*, p.display_name AS creator, (SELECT count(*) FROM fan_club_members m WHERE m.club_id = c.id AND m.status = 'active') AS member_count
-     FROM fan_clubs c JOIN user_profiles p ON p.user_id = c.created_by ${f.sql} ORDER BY (c.status = 'pending') DESC, c.created_at DESC, c.id`, f.params, query)
-  return { ...page, items: page.items.map((c) => ({ ...c, cover_url: publicMediaUrl(c.cover_media_id) })) }
+}, async ({ req, user, body }) => {
+  try {
+    return await transaction(async (tx) => {
+      if (!(await tx.exists('celebrities', { id: body.celebrity_id }))) throw notFound('Celebrity')
+      if (await tx.exists('fan_clubs', { official_key: body.celebrity_id })) throw conflict('This star already has an official club.')
+      if (await tx.exists('fan_clubs', { name_key: body.name.toLowerCase() })) throw conflict('A club with this name already exists.', 'CLUB_EXISTS')
+      if (body.cover_media_id) await attachMedia(tx, user.id, body.cover_media_id, 'catalogue')
+      const now = new Date()
+      const club = await tx.insert('fan_clubs', {
+        name: body.name, name_key: body.name.toLowerCase(), official_key: body.celebrity_id, description: body.description, rules: body.rules, category: 'celebrity',
+        celebrity_id: body.celebrity_id, movie_id: null, cover_media_id: body.cover_media_id ?? null, visibility: 'public', status: 'approved', is_official: true,
+        review_reason: null, reviewed_by: user.id, reviewed_at: now, created_by: user.id,
+      })
+      const fans = await tx.distinct('user_profiles', 'user_id', { fan_of_celebrity_id: body.celebrity_id })
+      const active = await tx.distinct('users', 'id', { id: { $in: fans }, status: { $ne: 'deleted' } })
+      let joined = 0
+      for (const userId of active) {
+        if (await tx.insertIfNew('fan_club_members', { club_id: club.id, user_id: userId }, { role: 'member', status: 'active', permissions: [] })) joined += 1
+      }
+      await audit(tx, req, 'club.create_official', 'club', club.id, '', { celebrityId: body.celebrity_id, joined })
+      return { id: club.id, joined }
+    })
+  } catch (e) {
+    if (isDuplicate(e)) throw conflict('This star already has an official club, or the name is taken.')
+    throw e
+  }
 })
 
-const setAdmin = (tx, clubId, userId, permissions) => tx.query(
-  `INSERT INTO fan_club_members (club_id, user_id, role, status, permissions) VALUES ($1,$2,'admin','active',$3)
-   ON CONFLICT (club_id, user_id) DO UPDATE SET role = 'admin', status = 'active', permissions = EXCLUDED.permissions`, [clubId, userId, permissions])
+a.get('/admin/clubs', { summary: 'List clubs of any status', permission: 'clubs', query: pageQuery.extend({ status: text(20, 0).optional(), q: text(80, 0).optional() }), paginated: true }, ({ query }) =>
+  paginatePipeline('fan_clubs', [
+    { $match: where({ status: query.status, name: like(query.q) }) },
+    { $addFields: { waiting: { $cond: [{ $eq: ['$status', 'pending'] }, 1, 0] } } },
+    { $sort: { waiting: -1, created_at: -1, id: 1 } },
+    { $project: { waiting: 0 } },
+  ], query, {
+    map: async (rows) => {
+      const [shaped, creators] = await Promise.all([shapeClubs(rows, null), db.find('user_profiles', { user_id: { $in: rows.map((c) => c.created_by) } })])
+      return rows.map(({ name_key: _n, official_key: _o, ...c }, i) => ({
+        ...c, is_official: Boolean(c.is_official), member_count: shaped[i].member_count, cover_url: shaped[i].cover_url,
+        creator: creators.find((p) => p.user_id === c.created_by)?.display_name,
+      }))
+    },
+  }))
+
+const setAdmin = async (tx, clubId, userId, permissions) => {
+  const memberId = newId()
+  await tx.change('fan_club_members', { club_id: clubId, user_id: userId },
+    { $set: { role: 'admin', status: 'active', permissions, updated_at: new Date() }, $setOnInsert: { _id: memberId, id: memberId, created_at: new Date() } }, { upsert: true })
+}
 
 a.post('/admin/clubs/:id/status', {
   summary: 'Approve, reject, suspend or reinstate a club. Approving a new one makes its creator a club admin.', permission: 'clubs',
   params: idParams, body: reasonBody.extend({ status: z.enum(['approved', 'rejected', 'suspended']) }),
 }, ({ req, user, params, body }) => transaction(async (tx) => {
-  const club = await tx.one('SELECT * FROM fan_clubs WHERE id = $1 FOR UPDATE', [params.id])
+  const club = await tx.change('fan_clubs', { id: params.id }, { $inc: { lock_version: 1 } })
   if (!club) throw notFound('Fan club')
   const allowed = { pending: ['approved', 'rejected'], approved: ['suspended'], suspended: ['approved'], rejected: [] }[club.status]
   if (!allowed.includes(body.status)) throw conflict(`A club that is ${club.status} cannot be changed to ${body.status}.`)
-  await tx.query('UPDATE fan_clubs SET status = $2, review_reason = $3, reviewed_by = $4, reviewed_at = now() WHERE id = $1', [club.id, body.status, body.reason, user.id])
+  const keys = clubKeys({ ...club, status: body.status })
+  await tx.update('fan_clubs', { id: club.id }, {
+    ...keys, $set: { ...keys.$set, status: body.status, review_reason: body.reason, reviewed_by: user.id, reviewed_at: new Date() },
+  })
   if (club.status === 'pending') {
     if (body.status === 'approved') await setAdmin(tx, club.id, club.created_by, CLUB_PERMISSIONS)
     else await releaseMedia(tx, club.cover_media_id)
-    if (body.status === 'rejected') await tx.query('UPDATE fan_clubs SET cover_media_id = NULL WHERE id = $1', [club.id])
+    if (body.status === 'rejected') await tx.update('fan_clubs', { id: club.id }, { $set: { cover_media_id: null } })
     await notify(tx, club.created_by, body.status === 'approved' ? 'club_approved' : 'club_rejected', { club: club.name, clubId: club.id, reason: body.reason }, `club:${club.id}:${body.status}`)
   }
   await audit(tx, req, `club.${body.status}`, 'club', club.id, body.reason)
   return { status: body.status }
 }))
 
-a.get('/admin/clubs/:id/members', { summary: 'List club members and their permissions', permission: 'clubs', params: idParams, query: pageQuery, paginated: true }, ({ params, query }) => paginate(
-  `SELECT m.user_id AS id, m.role, m.status, m.permissions, p.display_name, p.username FROM fan_club_members m JOIN user_profiles p ON p.user_id = m.user_id
-   WHERE m.club_id = $1 ORDER BY m.role, m.created_at, m.user_id`, [params.id], query))
+a.get('/admin/clubs/:id/members', { summary: 'List club members and their permissions', permission: 'clubs', params: idParams, query: pageQuery, paginated: true }, ({ params, query }) =>
+  paginate('fan_club_members', { club_id: params.id }, query, {
+    sort: { role: 1, created_at: 1, user_id: 1 },
+    map: async (rows) => {
+      const people = new Map((await db.find('user_profiles', { user_id: { $in: rows.map((m) => m.user_id) } })).map((p) => [p.user_id, p]))
+      return rows.map((m) => ({ id: m.user_id, role: m.role, status: m.status, permissions: m.permissions, display_name: people.get(m.user_id)?.display_name, username: people.get(m.user_id)?.username }))
+    },
+  }))
 
 a.put('/admin/clubs/:id/members/:userId', {
   summary: 'Make someone a club admin, set their permissions, or make them a member again', permission: 'clubs',
   params: z.object({ id, userId: id }),
   body: reasonBody.extend({ role: z.enum(['member', 'admin', 'removed']), permissions: z.array(z.enum(CLUB_PERMISSIONS)).default([]) }),
 }, ({ req, params, body }) => transaction(async (tx) => {
-  const club = await tx.one('SELECT name, status FROM fan_clubs WHERE id = $1', [params.id])
+  const club = await tx.one('fan_clubs', { id: params.id })
   if (!club) throw notFound('Fan club')
   if (body.role === 'admin') {
     if (club.status !== 'approved') throw conflict('Approve the club first.')
     if (!body.permissions.length) throw badRequest('Choose at least one permission.')
-    if (!(await tx.one("SELECT 1 FROM users WHERE id = $1 AND status = 'active' AND onboarded_at IS NOT NULL", [params.userId]))) throw badRequest('This account cannot be a club admin.')
+    if (!(await tx.exists('users', { id: params.userId, status: 'active', onboarded_at: { $ne: null } }))) throw badRequest('This account cannot be a club admin.')
     await setAdmin(tx, params.id, params.userId, body.permissions)
   } else {
-    const row = body.role === 'member'
-      ? await tx.one("UPDATE fan_club_members SET role = 'member', permissions = '{}' WHERE club_id = $1 AND user_id = $2 AND status = 'active' RETURNING user_id", [params.id, params.userId])
-      : await tx.one('DELETE FROM fan_club_members WHERE club_id = $1 AND user_id = $2 RETURNING user_id', [params.id, params.userId])
-    if (!row) throw notFound('Member')
+    const done = body.role === 'member'
+      ? await tx.change('fan_club_members', { club_id: params.id, user_id: params.userId, status: 'active' }, { $set: { role: 'member', permissions: [] } })
+      : await tx.remove('fan_club_members', { club_id: params.id, user_id: params.userId })
+    if (!done) throw notFound('Member')
   }
   await audit(tx, req, `club.member_${body.role}`, 'club', params.id, body.reason, { userId: params.userId, permissions: body.permissions })
   await notify(tx, params.userId, 'club_admin', { club: club.name, clubId: params.id }, `club_role:${params.id}:${params.userId}:${Date.now()}`)
   return { ok: true }
 }))
 
-a.get('/admin/club-admin-requests', { summary: 'List requests to become a club admin', permission: 'clubs', query: pageQuery.extend({ status: text(20, 0).optional() }), paginated: true }, ({ query }) => paginate(
-  `SELECT q.*, c.name AS club, p.display_name AS member FROM club_admin_requests q JOIN fan_clubs c ON c.id = q.club_id JOIN user_profiles p ON p.user_id = q.user_id
-   WHERE ($1::text IS NULL OR q.status = $1) ORDER BY q.created_at DESC, q.id`, [query.status || null], query))
+a.get('/admin/club-admin-requests', { summary: 'List requests to become a club admin', permission: 'clubs', query: pageQuery.extend({ status: text(20, 0).optional() }), paginated: true }, ({ query }) =>
+  paginate('club_admin_requests', where({ status: query.status }), query, {
+    map: async (rows) => {
+      const [clubs, people] = await Promise.all([byId('fan_clubs', rows.map((q) => q.club_id)), db.find('user_profiles', { user_id: { $in: rows.map((q) => q.user_id) } })])
+      return rows.map(({ pending_key: _p, ...q }) => ({ ...q, club: clubs.get(q.club_id)?.name, member: people.find((p) => p.user_id === q.user_id)?.display_name }))
+    },
+  }))
 
 a.post('/admin/club-admin-requests/:id/decision', {
   summary: 'Approve or reject a club admin request', permission: 'clubs', params: idParams,
   body: reasonBody.extend({ approve: z.boolean(), permissions: z.array(z.enum(CLUB_PERMISSIONS)).default(CLUB_PERMISSIONS) }),
 }, ({ req, user, params, body }) => transaction(async (tx) => {
   if (body.approve && !body.permissions.length) throw badRequest('Choose at least one permission.')
-  const row = await tx.one("UPDATE club_admin_requests SET status = $2, review_reason = $3, reviewed_by = $4, reviewed_at = now() WHERE id = $1 AND status = 'pending' RETURNING *",
-    [params.id, body.approve ? 'approved' : 'rejected', body.reason, user.id])
+  const row = await tx.change('club_admin_requests', { id: params.id, status: 'pending' },
+    { $set: { status: body.approve ? 'approved' : 'rejected', review_reason: body.reason, reviewed_by: user.id, reviewed_at: new Date() }, $unset: { pending_key: '' } })
   if (!row) throw conflict('This request has already been handled.')
   if (body.approve) {
-    const eligible = await tx.one(
-      `SELECT c.name FROM fan_club_members m JOIN fan_clubs c ON c.id = m.club_id JOIN users u ON u.id = m.user_id
-       WHERE m.club_id = $1 AND m.user_id = $2 AND m.status = 'active' AND c.status = 'approved' AND u.status = 'active'`, [row.club_id, row.user_id])
-    if (!eligible) throw conflict('This person is no longer an active member, or the club is not live.')
+    const member = await activeMember(tx, row.club_id, row.user_id)
+    const club = member && await tx.one('fan_clubs', { id: row.club_id })
+    const active = member && await tx.exists('users', { id: row.user_id, status: 'active' })
+    if (!club || !active) throw conflict('This person is no longer an active member, or the club is not live.')
     await setAdmin(tx, row.club_id, row.user_id, body.permissions)
-    await notify(tx, row.user_id, 'club_admin', { club: eligible.name, clubId: row.club_id }, `club_admin_request:${row.id}`)
+    await notify(tx, row.user_id, 'club_admin', { club: club.name, clubId: row.club_id }, `club_admin_request:${row.id}`)
   }
   await audit(tx, req, body.approve ? 'club.admin_approved' : 'club.admin_rejected', 'club', row.club_id, body.reason, { userId: row.user_id })
   return { status: row.status }

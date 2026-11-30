@@ -2,7 +2,7 @@
 
 Based on section 22 of the MVP Developer Handover.
 
-**Tested** means automated backend tests passed on a real PostgreSQL database, using mock WhatsApp and payment services. It doesn't mean the feature was tested on a phone.
+**Tested** means automated backend tests passed on a real MongoDB replica set, using mock WhatsApp and payment services. It doesn't mean the feature was tested on a phone.
 
 | # | Requirement | Status |
 |---|---|---|

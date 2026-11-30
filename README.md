@@ -4,14 +4,14 @@ A platform for cinema fans, in English and Telugu, with Hindi to follow. English
 
 | Folder | What it is |
 |---|---|
-| `backend/` | API: Express 5 and PostgreSQL. Everything is under `/api/v1`. |
+| `backend/` | API: Express 5 and MongoDB. Everything is under `/api/v1`. |
 | `frontend/` | Vite and React. The website for members is in `src/module/user/`, and the admin panel is in `src/module/admin/`. |
 | `mobile/` | Android app: React Native CLI (no Expo), in English and Telugu. |
 | `docs/` | [Architecture and ER diagram](docs/ARCHITECTURE.md), [deployment, backup and restore](docs/DEPLOYMENT.md), [admin and member guide](docs/GUIDE.md), [acceptance status](docs/ACCEPTANCE.md), `openapi.json` |
 
 ## Run it locally
 
-You need Node 22.11 or later. The Android app also needs JDK 17 and the Android SDK. You don't need to install PostgreSQL.
+You need Node 22.11 or later. The Android app also needs JDK 17 and the Android SDK. You don't need to install MongoDB: `npm run db:dev` runs a local copy.
 
 Run each block in its own terminal, starting from the project folder.
 
@@ -87,7 +87,7 @@ To make someone the first Super Admin without demo data, run `npm run grant-admi
 
 | Command | Folder | What it checks |
 |---|---|---|
-| `npm test` | `backend/` | The acceptance tests, on a new temporary PostgreSQL |
+| `npm test` | `backend/` | The acceptance tests, on a new temporary MongoDB |
 | `npm run lint` and `npm run build` | `frontend/` | Code problems, and that the website and admin panel build |
 | `npm test` | `mobile/` | That all text exists in English and Telugu |
 | `npm run test:live` | `mobile/` | Opens the app's screens with demo data from your local API |

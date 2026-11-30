@@ -4,17 +4,18 @@ Use a separate database, storage bucket, provider account and set of secrets for
 
 ## 1. Backend
 
-1. Create a PostgreSQL database. Development and tests use version 19. If you use another version, run the migrations and test on staging first.
+1. Create a MongoDB database that is a replica set, such as MongoDB Atlas. Transactions need a replica set. Development and tests use MongoDB 7.
 2. Put the settings from `backend/.env.example` in your host's secrets manager, not in a file in the project:
    - `NODE_ENV=production`
    - `PUBLIC_API_URL`, starting with `https://`
    - `CORS_ORIGINS`, left empty, because the website and admin panel use the same address as the API
    - `PAYMENT_RETURN_URL`, set to `https://YOUR-SITE/payments`, so members return there after paying
    - Different random values for `JWT_SECRET`, `HASH_SECRET` and `MEDIA_SECRET`
-   - `DATABASE_SSL=true` if the database is on another server
+   - `MONGODB_URI` (the `mongodb+srv://` string from Atlas) and `MONGODB_DB`
+   - `DEMO_MODE=false`. Only a public demo with fictional data should set it to `true`: it allows the mock sign-in code 123456 and test payments, so anyone can sign in as any account.
    - `TRUST_PROXY_HOPS`, set to the exact number of proxies in front of the API. If it's wrong, rate limits may count everyone as one person, or be easy to avoid.
    - `STORAGE_PROVIDER=s3` with a **private** bucket. Local storage only suits a single server that has backups.
-3. Run `npm ci --omit=dev`, then `npm start`. The API applies new migrations when it starts, so back up the database first.
+3. Run `npm ci --omit=dev`, then `npm start`. The API creates any missing indexes and reference data when it starts, so back up the database first.
 4. Run `npm run grant-admin -- +91XXXXXXXXXX` once to create the first Super Admin.
 5. Check `/health` with your monitoring service. Collect the API's logs, and set alerts for `"level":"error"` and for `"refresh token reuse"`.
 
@@ -86,15 +87,14 @@ Back up (this needs `age` for encryption):
 
 ```sh
 set -o pipefail
-pg_dump --format=custom --no-owner "$DATABASE_URL" | age -r "$BACKUP_PUBLIC_KEY" > "allu-$(date +%F).dump.age"
+mongodump --uri="$MONGODB_URI" --db=allu_baba --archive --gzip | age -r "$BACKUP_PUBLIC_KEY" > "allu-$(date +%F).archive.age"
 ```
 
 Restore into a **new, empty** database, never over the live one:
 
 ```sh
 set -o pipefail
-createdb allu_restore_test
-age -d -i backup.key allu-2026-12-01.dump.age | pg_restore --no-owner --exit-on-error --dbname=allu_restore_test
+age -d -i backup.key allu-2026-12-01.archive.age | mongorestore --uri="$RESTORE_URI" --archive --gzip --nsFrom="allu_baba.*" --nsTo="allu_restore_test.*"
 ```
 
 Then:

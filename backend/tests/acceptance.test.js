@@ -5,7 +5,7 @@ import sharp from 'sharp'
 import { expirePoints } from '../src/lib/points.js'
 import { runTasks } from '../src/scheduler.js'
 import { mockPayments } from '../src/providers/payment.js'
-import { app, as, base, book, db, gatewayEvent, guest, key, makeSlot, member, nextPhone, reason, request, set, setup, signIn, staff, star, teardown } from './helpers.js'
+import { addCelebrity, ago, app, as, base, book, db, MINUTE, olderCodes, gatewayEvent, guest, key, makeSlot, member, nextPhone, reason, request, set, setup, signIn, staff, star, teardown } from './helpers.js'
 
 let admin
 before(async () => { await setup(); admin = await staff('super_admin') })
@@ -21,7 +21,7 @@ describe('AC 1: WhatsApp OTP and sessions', () => {
     const phone = nextPhone()
     const { body } = await guest.post('/auth/otp/request', { phone }, 200)
     assert.ok(!JSON.stringify(body).includes('123456'))
-    const row = await db.one('SELECT * FROM otp_challenges WHERE id = $1', [body.challengeId])
+    const row = await db.one('otp_challenges', { id: body.challengeId })
     assert.ok(!JSON.stringify(row).includes('123456'))
     assert.equal((await guest.post('/auth/otp/request', { phone }, 429)).body.error.code, 'OTP_COOLDOWN')
     for (let i = 0; i < 5; i++) {
@@ -37,19 +37,19 @@ describe('AC 1: WhatsApp OTP and sessions', () => {
   test('expired and used codes are refused, and the hourly limit applies', async () => {
     const phone = nextPhone()
     const first = (await guest.post('/auth/otp/request', { phone }, 200)).body.challengeId
-    await db.query("UPDATE otp_challenges SET expires_at = now() - interval '1 second' WHERE id = $1", [first])
+    await db.update('otp_challenges', { id: first }, { $set: { expires_at: ago(1000) } })
     await guest.post('/auth/otp/verify', { challengeId: first, code: '123456' }, 400)
     for (let i = 0; i < 4; i++) {
-      await db.query("UPDATE otp_challenges SET created_at = created_at - interval '2 minutes' WHERE phone = $1", [phone])
+      await olderCodes(phone)
       await guest.post('/auth/otp/request', { phone }, 200)
     }
-    await db.query("UPDATE otp_challenges SET created_at = created_at - interval '2 minutes' WHERE phone = $1", [phone])
+    await olderCodes(phone)
     assert.equal((await guest.post('/auth/otp/request', { phone }, 429)).body.error.code, 'OTP_LIMIT')
-    await db.query('DELETE FROM otp_challenges')
+    await db.removeMany('otp_challenges', {})
     const used = (await guest.post('/auth/otp/request', { phone }, 200)).body.challengeId
     await guest.post('/auth/otp/verify', { challengeId: used, code: '123456' }, 200)
     await guest.post('/auth/otp/verify', { challengeId: used, code: '123456' }, 400)
-    await db.query('DELETE FROM otp_challenges')
+    await db.removeMany('otp_challenges', {})
   })
   test('refresh tokens rotate, and reusing an old one ends the session', async () => {
     const user = await member()
@@ -57,7 +57,7 @@ describe('AC 1: WhatsApp OTP and sessions', () => {
     assert.notEqual(next.refreshToken, user.refreshToken)
     const grace = (await guest.post('/auth/refresh', { refreshToken: user.refreshToken }, 200)).body
     assert.equal(grace.refreshToken, undefined)
-    await db.query("UPDATE user_sessions SET rotated_at = now() - interval '5 minutes' WHERE user_id = $1", [user.id])
+    await db.updateMany('user_sessions', { user_id: user.id }, { $set: { rotated_at: ago(5 * MINUTE) } })
     await guest.post('/auth/refresh', { refreshToken: user.refreshToken }, 401)
     await user.get('/users/me', 401)
   })
@@ -81,7 +81,7 @@ describe('AC 2: profiles and favourites', () => {
     await api.post('/posts', { body: 'too early' }, 403)
     await api.post('/users/me/onboarding', { display_name: 'Ravi', preferred_language: 'te' }, 400)
     await api.post('/users/me/onboarding', { display_name: 'Ravi', preferred_language: 'te', accept_terms: true, gender: 'male', fan_of_celebrity_id: star.id }, 200)
-    const another = await db.one("INSERT INTO celebrities (name, profession) VALUES ('Test Star','actor') RETURNING id")
+    const another = await addCelebrity('Test Star')
     const me = (await api.patch('/users/me', { city: 'Hyderabad', username: 'ravi.fan', celebrity_ids: [another.id] }, 200)).body
     assert.equal(me.favourite_celebrities[0].name, 'Test Star')
     assert.ok(me.terms_version !== null)
@@ -265,10 +265,10 @@ describe('AC 6, 11, 12 and 13: content approval and links', () => {
     const shown = (await other.get(`/jobs/${id}`, 200)).body
     assert.equal(shown.risk_flags, undefined)
     assert.ok((await other.get('/notifications', 200)).body.items.some((x) => x.type === 'job_match'))
-    await db.query("UPDATE jobs SET deadline = current_date - 3 WHERE id = $1", [id])
+    await db.update('jobs', { id }, { $set: { deadline: ago(3 * 86_400_000).toISOString().slice(0, 10) } })
     await other.get(`/jobs/${id}`, 404)
     await runTasks()
-    assert.equal((await db.one('SELECT status FROM jobs WHERE id = $1', [id])).status, 'expired')
+    assert.equal((await db.one('jobs', { id })).status, 'expired')
   })
   test('news needs an approved source, a summary and Super Admin approval', async () => {
     const editor = await staff('editor', ['news'])
@@ -295,7 +295,7 @@ describe('AC 6, 11, 12 and 13: content approval and links', () => {
   })
   test('ticket, YouTube and TV links must use approved domains', async () => {
     const movie = (await admin.post('/admin/movies', { title: 'Link Test', language: 'te' }, 201)).body
-    const provider = await db.one("SELECT id FROM ticket_providers WHERE name = 'BookMyShow'")
+    const provider = await db.one('ticket_providers', { name: 'BookMyShow' })
     const link = { movie_id: movie.id, provider_id: provider.id }
     for (const url of ['https://evil.com/bookmyshow.com', 'https://bookmyshow.com.evil.com', 'https://notbookmyshow.com', 'https://bookmyshow.com@evil.com', 'http://bookmyshow.com/x']) {
       await admin.post('/admin/ticket-links', { ...link, url }, 400)
@@ -315,7 +315,7 @@ describe('AC 6, 11, 12 and 13: content approval and links', () => {
     await admin.post('/admin/tv-programmes', { channel_id: tv.id, title: 'Show', url: 'https://pirate.example/x' }, 400)
   })
   test('OTT search, filters and statuses work, and confirmed releases need a source', async () => {
-    const platform = await db.one("SELECT id FROM ott_platforms WHERE name = 'Aha'")
+    const platform = await db.one('ott_platforms', { name: 'Aha' })
     const body = { platform_id: platform.id, title: 'OTT Test Title', content_type: 'movie', language: 'te', release_date: future(5) }
     assert.equal((await admin.post('/admin/ott-releases', { ...body, status: 'upcoming' }, 400)).body.error.code, 'SOURCE_REQUIRED')
     const release = (await admin.post('/admin/ott-releases', body, 201)).body
@@ -382,7 +382,7 @@ describe('AC 7, 8 and 9: payments', () => {
   test('a late payment never takes a slot from someone else, and can be rescheduled', async () => {
     const [a, b, slot, spare] = [await member(), await member(), await makeSlot(), await makeSlot()]
     const first = (await book(a, slot)).body
-    await db.query("UPDATE fan_of_day_bookings SET hold_expires_at = now() - interval '1 minute' WHERE payment_id = $1", [first.payment_id])
+    await db.update('fan_of_day_bookings', { payment_id: first.payment_id }, { $set: { hold_expires_at: ago(MINUTE) } })
     const second = (await book(b, slot)).body
     assert.equal(await gatewayEvent(second.payment_id), 'activated')
     assert.equal(await gatewayEvent(first.payment_id), 'paid_needs_review')
@@ -395,15 +395,15 @@ describe('AC 7, 8 and 9: payments', () => {
     const [user, slot, soon] = [await member(), await makeSlot(), await makeSlot({ hours: 5 })]
     const late = (await book(user, soon)).body
     await gatewayEvent(late.payment_id)
-    const lateBooking = await db.one('SELECT id FROM fan_of_day_bookings WHERE payment_id = $1', [late.payment_id])
+    const lateBooking = await db.one('fan_of_day_bookings', { payment_id: late.payment_id })
     await user.post(`/fan-of-the-day/bookings/${lateBooking.id}/cancel`, {}, 409)
     const { payment_id: paymentId } = (await book(user, slot)).body
     await gatewayEvent(paymentId)
-    const booking = await db.one('SELECT id FROM fan_of_day_bookings WHERE payment_id = $1', [paymentId])
+    const booking = await db.one('fan_of_day_bookings', { payment_id: paymentId })
     await (await member()).post(`/fan-of-the-day/bookings/${booking.id}/cancel`, {}, 404)
     await user.post(`/fan-of-the-day/bookings/${booking.id}/cancel`, {}, 200)
     assert.equal((await book(await member(), slot)).status, 201)
-    const refund = await db.one('SELECT id, status FROM refunds WHERE payment_id = $1', [paymentId])
+    const refund = await db.one('refunds', { payment_id: paymentId })
     assert.equal(refund.status, 'requested')
     const decisions = await Promise.all([1, 2, 3].map(() => admin.post(`/admin/refunds/${refund.id}/decision`, { approve: true, reason })))
     assert.deepEqual(decisions.map((d) => d.status).sort(), [200, 409, 409])
@@ -413,15 +413,16 @@ describe('AC 7, 8 and 9: payments', () => {
   test('live placements appear, then end on time', async () => {
     const [user, slot] = [await member('Star Fan'), await makeSlot({ price: 0 })]
     assert.equal((await book(user, slot)).body.status, 'confirmed')
-    await db.query("UPDATE fan_of_day_slots SET starts_at = now() - interval '1 hour', ends_at = now() + interval '1 hour' WHERE id = $1", [slot.id])
+    await db.update('fan_of_day_slots', { id: slot.id }, { $set: { starts_at: ago(60 * MINUTE), ends_at: ago(-60 * MINUTE) } })
     assert.ok((await guest.get('/fan-of-the-day', 200)).body.items.some((x) => x.user_id === user.id))
     await runTasks(); await runTasks()
     assert.equal((await user.get('/notifications', 200)).body.items.filter((n) => n.type === 'fotd_live').length, 1)
-    await db.query("UPDATE fan_of_day_slots SET ends_at = now() - interval '1 minute' WHERE id = $1", [slot.id])
+    await db.update('fan_of_day_slots', { id: slot.id }, { $set: { ends_at: ago(MINUTE) } })
     assert.ok(!(await guest.get('/fan-of-the-day', 200)).body.items.some((x) => x.user_id === user.id))
   })
   test('subscriptions activate, renew, expire, refund and match on every client', async () => {
-    const [regular, superPlan] = await db.many("UPDATE subscription_plans SET is_active = true, benefits = '{A}', terms = 'T', fotd_discount_percent = 20 RETURNING *")
+    await db.updateMany('subscription_plans', {}, { $set: { is_active: true, benefits: ['A'], terms: 'T', fotd_discount_percent: 20 } })
+    const [regular, superPlan] = [await db.one('subscription_plans', { key: 'regular' }), await db.one('subscription_plans', { key: 'super' })]
     const user = await member()
     const buy = async (plan, status = 201) => (await user.post('/subscriptions', { plan_id: plan.id, idempotency_key: key() }, status)).body
     const [one, two, other] = [await buy(regular), await buy(regular), await buy(superPlan)]
@@ -438,22 +439,22 @@ describe('AC 7, 8 and 9: payments', () => {
     assert.equal((await user.get('/fan-of-the-day/slots', 200)).body.items.find((s) => s.id === slot.id).your_price, 8000)
     assert.equal((await book(user, slot)).body.amount, 8000)
     assert.equal(await gatewayEvent(two.payment_id, 'refunded'), 'refunded')
-    await db.query("UPDATE subscriptions SET starts_at = now() - interval '9 days', expires_at = now() - interval '1 second' WHERE payment_id = $1", [one.payment_id])
+    await db.update('subscriptions', { payment_id: one.payment_id }, { $set: { starts_at: ago(9 * 86_400_000), expires_at: ago(1000) } })
     assert.equal((await user.get('/subscriptions/me', 200)).body.current, null) // before the scheduler runs
     await runTasks()
-    assert.equal((await db.one('SELECT status FROM subscriptions WHERE payment_id = $1', [one.payment_id])).status, 'expired')
+    assert.equal((await db.one('subscriptions', { payment_id: one.payment_id })).status, 'expired')
   })
 })
 
 describe('AC 10: points and referrals', () => {
   before(async () => {
-    await db.query("UPDATE points_rules SET points = 50, is_active = true, daily_limit = 2")
+    await db.updateMany('points_rules', {}, { $set: { points: 50, is_active: true, daily_limit: 2 } })
     await set('referral_qualifying_event', 'onboarding')
   })
   const referred = async (inviter, deviceId) => {
     const api = as((await signIn(nextPhone(), 'android', { deviceId })).body.accessToken)
     const me = (await api.post('/users/me/onboarding', { display_name: 'Friend', preferred_language: 'en', accept_terms: true, gender: 'male', fan_of_celebrity_id: star.id, referral_code: inviter.me.referral_code }, 200)).body
-    return db.one('SELECT * FROM referrals WHERE invitee_id = $1', [me.id])
+    return db.one('referrals', { invitee_id: me.id })
   }
   test('the ledger is append-only, idempotent and cannot be overspent', async () => {
     const user = await member()
@@ -461,9 +462,9 @@ describe('AC 10: points and referrals', () => {
     assert.equal(await balance(), 50)
     for (let i = 0; i < 4; i++) await user.post('/posts', { body: `post ${i}` }, 201)
     assert.equal(await balance(), 150)
-    await assert.rejects(db.query('UPDATE points_ledger SET delta = 999 WHERE user_id = $1', [user.id]), /append-only/)
-    await assert.rejects(db.query('DELETE FROM points_ledger WHERE user_id = $1', [user.id]), /append-only/)
-    await assert.rejects(db.query('DELETE FROM audit_logs'), /append-only/)
+    await assert.rejects(db.update('points_ledger', { user_id: user.id }, { $set: { delta: 999 } }), /append-only/)
+    await assert.rejects(db.removeMany('points_ledger', { user_id: user.id }), /append-only/)
+    await assert.rejects(db.removeMany('audit_logs', {}), /append-only/)
     const reward = (await admin.post('/admin/points-rewards', { name: 'Poster', cost: 100, is_active: true }, 201)).body
     const spend = await Promise.all([1, 2, 3].map(() => user.post('/points/redemptions', { reward_id: reward.id, idempotency_key: key() })))
     assert.deepEqual(spend.map((r) => r.status).sort(), [201, 400, 400])
@@ -480,8 +481,9 @@ describe('AC 10: points and referrals', () => {
   })
   test('expiry uses the oldest points first and only happens once', async () => {
     const user = await member()
-    const add = (type, delta, expires) => db.query(
-      "INSERT INTO points_ledger (user_id, entry_type, delta, reference, reason, expires_at) VALUES ($1,$2,$3,$4,'test',$5)", [user.id, type, delta, key(), expires])
+    const add = (type, delta, expires) => db.insert('points_ledger', {
+      user_id: user.id, entry_type: type, delta, reference: key(), rule_key: null, reason: 'test', reverses_id: null, actor_id: null, expires_at: expires,
+    })
     await add('earned', 100, new Date(Date.now() - 1000))
     await add('redeemed', -30, null)
     await expirePoints(); await expirePoints()
@@ -492,7 +494,7 @@ describe('AC 10: points and referrals', () => {
     const own = await as((await signIn(nextPhone())).body.accessToken)
     await own.post('/users/me/onboarding', { display_name: 'XX', preferred_language: 'en', accept_terms: true, referral_code: 'NOPE' }, 400)
     // Every test request comes from one IP address, so clear the hash to get a clean referral.
-    await db.query('UPDATE user_sessions SET ip_hash = NULL WHERE user_id = $1', [inviter.id])
+    await db.updateMany('user_sessions', { user_id: inviter.id }, { $set: { ip_hash: null } })
     const clean = await referred(inviter, 'friend-phone')
     assert.deepEqual([clean.status, clean.risk_flags], ['rewarded', []])
     const shared = await referred(inviter, 'inviter-phone')
@@ -573,7 +575,7 @@ describe('AC 15: reports, appeals, roles and audit', () => {
     assert.equal((await admin.put(`/admin/users/${admin.id}/roles`, { roles: [], reason }, 409)).body.error.code, 'LAST_SUPER_ADMIN')
     const sent = (await as(null, 'admin').post('/auth/otp/request', { phone: user.phone }, 200)).body
     await as(null, 'admin').post('/auth/otp/verify', { challengeId: sent.challengeId, code: '123456' }, 403)
-    await db.query('DELETE FROM otp_challenges')
+    await db.removeMany('otp_challenges', {})
   })
   test('settings are checked before they are saved', async () => {
     await admin.put('/admin/settings/fotd_cancel_cutoff_hours', { value: 'soon' }, 400)
@@ -611,11 +613,11 @@ describe('Account deletion', () => {
     await friend.get(`/posts/${post.id}`, 404)
     await friend.get(`/profiles/${user.id}`, 404)
     const left = JSON.stringify([
-      await db.one('SELECT * FROM users WHERE id = $1', [user.id]), await db.one('SELECT * FROM user_profiles WHERE user_id = $1', [user.id]),
-      await db.many('SELECT * FROM otp_challenges WHERE phone = $1', [user.phone]),
+      await db.one('users', { id: user.id }), await db.one('user_profiles', { user_id: user.id }),
+      await db.find('otp_challenges', { phone: user.phone }),
     ])
     for (const secret of [user.phone, 'Delete Me', 'private bio', 'Guntur']) assert.ok(!left.includes(secret))
-    assert.ok(await db.one('SELECT 1 FROM payments WHERE user_id = $1', [user.id]))
+    assert.ok(await db.one('payments', { user_id: user.id }))
     assert.notEqual((await signIn(user.phone)).body.onboarded, true)
   })
 })

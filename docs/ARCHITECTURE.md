@@ -5,7 +5,7 @@ flowchart LR
   Android[Android app] --> API
   Admin[Admin panel] --> API
   Web[Website] --> API
-  API[Express API /api/v1] --> DB[(PostgreSQL)]
+  API[Express API /api/v1] --> DB[(MongoDB)]
   API --> Files[Local files or S3]
   API --> WhatsApp[WhatsApp Cloud API]
   API --> Razorpay[Razorpay Payment Links]
@@ -68,7 +68,7 @@ On phones, the website should look exactly like the app. The website is plain Re
 
 ## ER diagram
 
-This shows the main tables and links. The files in `backend/src/db/migrations/` have every column, index and constraint. To keep one report queue, `reports` also covers the suggested `job_reports` table.
+This shows the main collections and links. `backend/src/db/setup.js` has every index, including the unique ones that keep the rules below, and the reference data. Each document's UUID is both `_id` and `id`. `points_ledger` and `audit_logs` are append-only: the data layer refuses to change or delete their entries. To keep one report queue, `reports` also covers the suggested `job_reports` table.
 
 ```mermaid
 erDiagram
@@ -150,4 +150,4 @@ erDiagram
   user_sessions ||--o{ device_tokens : registers
 ```
 
-Some tables aren't linked to others, or are left out to keep the diagram readable: `otp_challenges` (no links), `audit_logs` (keeps the person's ID even after their account is removed), `app_settings`, `banners`, `languages`, `language_strings`, `legal_pages` and `schema_migrations`.
+Some tables aren't linked to others, or are left out to keep the diagram readable: `otp_challenges` (no links), `audit_logs` (keeps the person's ID even after their account is removed), `app_settings`, `banners`, `languages`, `language_strings`, `legal_pages` and `locks` (used to serialise requests that must not run at the same time).

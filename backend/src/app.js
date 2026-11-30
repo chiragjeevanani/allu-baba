@@ -5,7 +5,7 @@ import express from 'express'
 import helmet from 'helmet'
 import swaggerUi from 'swagger-ui-express'
 import { config } from './config.js'
-import { db } from './db/index.js'
+import { client, connect } from './db/index.js'
 import { openapi } from './lib/route.js'
 import { log, notFound } from './lib/util.js'
 import { authenticate } from './middleware/auth.js'
@@ -42,7 +42,8 @@ app.use(cors({ origin: config.corsOrigins, credentials: true, exposedHeaders: ['
 
 app.get('/health', async (_req, res) => {
   try {
-    await db.query('SELECT 1')
+    await connect()
+    await client.db().command({ ping: 1 })
     res.json({ status: 'ok' })
   } catch {
     res.status(503).json({ status: 'database unavailable' })

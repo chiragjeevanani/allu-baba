@@ -4,6 +4,7 @@ node_modules
 !.env.example
 uploads
 .pgdata
+.mongodata
 .pgtest*
 .uploads-test*
 *.log
