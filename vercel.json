@@ -1,0 +1,25 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "cd frontend && npm ci",
+  "buildCommand": "cd frontend && npm run build",
+  "outputDirectory": "frontend/dist",
+  "redirects": [{ "source": "/docs", "destination": "/docs/", "permanent": false }],
+  "rewrites": [
+    { "source": "/api/:path*", "destination": "http://201.18.218.21:4100/api/:path*" },
+    { "source": "/docs/:path*", "destination": "http://201.18.218.21:4100/docs/:path*" },
+    { "source": "/openapi.json", "destination": "http://201.18.218.21:4100/openapi.json" },
+    { "source": "/((?!assets/|fonts/|.*\\.[a-z0-9]+$).*)", "destination": "/index.html" }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
+        { "key": "X-Frame-Options", "value": "DENY" }
+      ]
+    },
+    { "source": "/assets/(.*)", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] }
+  ]
+}

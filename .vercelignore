@@ -1,0 +1,10 @@
+# Vercel only builds the website and admin panel. They use the app's shared files in mobile/src.
+/backend
+/docs
+/*.pdf
+/mobile/*
+!/mobile/src
+node_modules
+/frontend/dist
+.env
+.env.*
