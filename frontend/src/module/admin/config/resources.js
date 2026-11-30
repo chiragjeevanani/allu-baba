@@ -1,0 +1,148 @@
+import { label } from '../utils/format'
+
+export const options = (...keys) => keys.map((id) => ({ id, name: label(id) }))
+const from = (name) => `/admin/options/${name}`
+
+const name = { name: 'name', label: 'Name', required: true, max: 120 }
+const nameTe = { name: 'name_te', label: 'Name in Telugu', max: 120 }
+const title = { name: 'title', label: 'Title', required: true, max: 200 }
+const titleTe = { name: 'title_te', label: 'Title in Telugu', max: 200 }
+const active = { name: 'is_active', label: 'Show to members', type: 'checkbox', initial: true }
+const featured = { name: 'is_featured', label: 'Feature this', type: 'checkbox' }
+const order = { name: 'sort_order', label: 'Position', type: 'number', min: 0, hint: 'Lower numbers come first.' }
+const language = { name: 'language', label: 'Language', type: 'remote', source: from('languages'), required: true, initial: 'te' }
+const domains = { name: 'domains', label: 'Approved domains', type: 'lines', rows: 3, required: true, hint: 'One per line, such as example.com. Links to any other site are refused.' }
+const rights = { name: 'image_rights', label: 'Image owner or permission', max: 300, hint: 'Needed if you add an image.' }
+const availability = { name: 'availability', label: 'Availability', type: 'select', required: true, initial: 'available', options: options('available', 'region_restricted', 'unavailable') }
+const link = (key, text, extra) => ({ name: key, label: text, url: true, max: 1000, required: true, hint: 'A full https:// link on an approved domain.', ...extra })
+
+const LIVE_KINDS = { tv: 'Live TV', ott: 'Free OTT', fm: 'FM radio' }
+
+const c = (key, text, type) => ({ key, label: text, type })
+const live = c('is_active', 'Shown', 'bool')
+
+/** Columns and form fields for data that only needs a list, add, edit and delete. */
+export const RESOURCES = {
+  movies: {
+    title: 'Movies', one: 'movie',
+    columns: [c('title', 'Title'), c('title_te', 'Telugu title'), c('language', 'Language'), c('release_date', 'Release date', 'date'), c('release_status', 'Status', 'status'), live],
+    fields: [title, titleTe, language, { name: 'release_date', label: 'Release date', type: 'date', nullable: true },
+      { name: 'release_status', label: 'Release status', type: 'select', required: true, initial: 'announced', options: options('announced', 'upcoming', 'in_cinemas', 'released', 'postponed') },
+      { name: 'synopsis', label: 'Short synopsis', type: 'textarea', max: 2000 },
+      { name: 'locations', label: 'Cities', type: 'lines', rows: 3, hint: 'One per line.' },
+      { name: 'genre_ids', label: 'Genres', type: 'remoteMany', source: from('genres') },
+      { name: 'cast_ids', label: 'Cast and director', type: 'remoteMany', source: from('celebrities') },
+      { name: 'poster_media_id', label: 'Poster', type: 'media', nullable: true }, rights, active],
+  },
+  celebrities: {
+    title: 'Celebrities', one: 'celebrity',
+    columns: [c('name', 'Name'), c('name_te', 'Telugu name'), c('profession', 'Profession', 'label'), live],
+    fields: [name, nameTe, { name: 'profession', label: 'Profession', type: 'select', required: true, options: options('actor', 'actress', 'director', 'other') },
+      { name: 'bio', label: 'Short bio', type: 'textarea', max: 2000 }, { name: 'photo_media_id', label: 'Photo', type: 'media', nullable: true }, rights, active],
+  },
+  genres: { title: 'Genres', one: 'genre', columns: [c('name', 'Name'), c('name_te', 'Telugu name')], fields: [name, nameTe] },
+  'ticket-providers': {
+    title: 'Ticket providers', one: 'provider', description: 'Removing a domain immediately hides every link that uses it.',
+    columns: [c('name', 'Name'), c('domains', 'Approved domains'), c('sort_order', 'Position', 'number'), live], fields: [name, domains, order, active],
+  },
+  'ticket-links': {
+    title: 'Booking links', one: 'booking link', description: 'Members book on the provider’s own site. Tickets are never sold here.',
+    columns: [c('movie', 'Movie'), c('provider', 'Provider'), c('city', 'City'), c('url', 'Link'), c('sort_order', 'Position', 'number'), live],
+    fields: [{ name: 'movie_id', label: 'Movie', type: 'remote', source: from('movies'), required: true },
+      { name: 'provider_id', label: 'Provider', type: 'remote', source: from('ticket-providers'), required: true },
+      link('url', 'Booking page'), { name: 'city', label: 'City', max: 80, hint: 'Leave blank to show it in every city.' }, order, active],
+  },
+  'ott-platforms': {
+    title: 'OTT platforms', one: 'platform', columns: [c('name', 'Name'), c('homepage_url', 'Homepage'), c('domains', 'Approved domains'), c('sort_order', 'Position', 'number'), live],
+    fields: [name, link('homepage_url', 'Homepage'), domains, order, active],
+  },
+  'ott-releases': {
+    title: 'OTT releases', one: 'release', description: 'A release needs an official source before it can be shown as confirmed.',
+    columns: [c('title', 'Title'), c('platform', 'Platform'), c('content_type', 'Type', 'label'), c('release_date', 'Date', 'date'), c('status', 'Status', 'status'), c('is_featured', 'Featured', 'bool'), live],
+    fields: [title, titleTe, { name: 'platform_id', label: 'Platform', type: 'remote', source: from('ott-platforms'), required: true },
+      { name: 'content_type', label: 'Type', type: 'select', required: true, options: options('movie', 'series') }, language,
+      { name: 'genre_id', label: 'Genre', type: 'remote', source: from('genres'), nullable: true },
+      { name: 'status', label: 'Release status', type: 'select', required: true, initial: 'unconfirmed', options: [...options('unconfirmed', 'upcoming', 'released', 'delayed'), { id: 'removed', name: 'Removed or unavailable' }] },
+      { name: 'release_date', label: 'Release date', type: 'date', nullable: true },
+      { name: 'source_urls', label: 'Official sources', type: 'lines', rows: 3, hint: 'One https:// link per line. Required unless the release is unconfirmed or removed.' },
+      link('destination_url', 'Link to this title on the platform', { required: false, nullable: true, hint: 'If blank, members get the platform’s homepage, clearly labelled.' }),
+      { name: 'region_note', label: 'Region note', max: 300, hint: 'For example, “Not available outside India”.' },
+      { name: 'movie_id', label: 'Related movie', type: 'remote', source: from('movies'), nullable: true, hint: 'Links this release to fan posts about the movie.' },
+      { name: 'synopsis', label: 'Short synopsis', type: 'textarea', max: 1000 }, { name: 'poster_media_id', label: 'Poster', type: 'media', nullable: true }, rights, featured, active],
+  },
+  'job-categories': { title: 'Job categories', one: 'category', columns: [c('name', 'Name'), c('name_te', 'Telugu name'), live], fields: [name, nameTe, active] },
+  'news-sources': {
+    title: 'Approved news sources', one: 'source', editPermission: 'news_publish', description: 'News can only link to the sources on this list.',
+    columns: [c('name', 'Publisher'), c('domains', 'Approved domains'), c('feed_url', 'Feed'), c('permission_note', 'Permission'), c('is_active', 'Approved', 'bool')],
+    fields: [name, domains, link('feed_url', 'Feed (RSS or Atom)', { required: false, nullable: true }),
+      { name: 'permission_note', label: 'Permission to use the feed', type: 'textarea', max: 500, hint: 'Needed before you can import headlines.' }, { ...active, label: 'Approved for use' }],
+  },
+  'youtube-shortcuts': {
+    title: 'YouTube shortcuts', one: 'shortcut', description: 'Large buttons at the top of Watch and listen, such as “Latest trailers”. Each opens YouTube.',
+    columns: [c('title', 'Title'), c('title_te', 'Telugu title'), c('url', 'Link'), c('sort_order', 'Position', 'number'), live],
+    fields: [{ ...title, max: 80 }, { ...titleTe, max: 80 }, link('url', 'YouTube link', { hint: 'A youtube.com or youtu.be link, such as a playlist or search.' }), order, active],
+  },
+  'live-links': {
+    title: 'Live TV, OTT and FM', one: 'link', description: 'Free links that members open outside ALLU BABA. Only add links the client has confirmed are official and free.',
+    columns: [{ key: 'kind', label: 'Type', render: (r) => LIVE_KINDS[r.kind] }, c('name', 'Name'), c('url', 'Link'), c('language', 'Language'), c('sort_order', 'Position', 'number'), live],
+    fields: [{ name: 'kind', label: 'Type', type: 'select', required: true, initial: 'tv', options: Object.entries(LIVE_KINDS).map(([id, name]) => ({ id, name })) },
+      name, { name: 'description', label: 'Description', max: 300 }, link('url', 'Link', { hint: 'A full https:// link to the official stream or site.' }),
+      { ...language, required: false, nullable: true, initial: '' }, order, active],
+  },
+  'youtube-channels': {
+    title: 'YouTube channels', one: 'channel', columns: [c('name', 'Name'), c('url', 'Link'), c('is_featured', 'Featured', 'bool'), c('sort_order', 'Position', 'number'), live],
+    fields: [name, link('url', 'Channel link', { hint: 'Official channels on youtube.com only.' }), { name: 'description', label: 'Description', type: 'textarea', max: 500 }, order, featured, active],
+  },
+  'youtube-videos': {
+    title: 'YouTube videos', one: 'video', columns: [c('title', 'Title'), c('channel', 'Channel'), c('language', 'Language'), c('availability', 'Availability', 'status'), c('is_featured', 'Featured', 'bool'), live],
+    fields: [title, { name: 'channel_id', label: 'Channel', type: 'remote', source: from('youtube-channels'), required: true }, link('url', 'Video link', { hint: 'A youtube.com or youtu.be link.' }), language,
+      { name: 'movie_id', label: 'Related movie', type: 'remote', source: from('movies'), nullable: true }, availability, featured, active],
+  },
+  'tv-channels': {
+    title: 'TV channels', one: 'channel', columns: [c('name', 'Name'), c('url', 'Link'), c('language', 'Language'), c('is_featured', 'Featured', 'bool'), c('sort_order', 'Position', 'number'), live],
+    fields: [name, link('url', 'Official link'), domains, language, { name: 'description', label: 'Description', type: 'textarea', max: 500 }, order, featured, active],
+  },
+  'tv-programmes': {
+    title: 'TV programmes', one: 'programme', columns: [c('title', 'Title'), c('channel', 'Channel'), c('schedule', 'Schedule'), c('availability', 'Availability', 'status'), live],
+    fields: [title, { name: 'channel_id', label: 'Channel', type: 'remote', source: from('tv-channels'), required: true }, link('url', 'Official link'),
+      { name: 'schedule', label: 'Schedule', max: 200, hint: 'For example, “Sundays at 6 PM”.' }, availability, featured, active],
+  },
+  'subscription-plans': {
+    title: 'Plans', one: 'plan', noDelete: true, description: 'Changes apply to new purchases only. Turn a plan off to stop selling it.',
+    columns: [c('name', 'Name'), c('price', 'Price', 'money'), c('validity_days', 'Days', 'number'), c('fotd_discount_percent', 'Fan of the Day discount %', 'number'), c('can_hide_club_posts', 'Can hide posts', 'bool'), c('is_active', 'On sale', 'bool')],
+    fields: [{ name: 'key', label: 'Plan ID', required: true, max: 30, hint: 'Lowercase letters, numbers and underscores.' }, { ...name, max: 60 }, { ...nameTe, max: 60 },
+      { name: 'price', label: 'Price (₹)', type: 'rupees', min: 1, required: true }, { name: 'validity_days', label: 'Validity in days', type: 'number', min: 1, required: true },
+      { name: 'benefits', label: 'Benefits', type: 'lines', hint: 'One per line.' }, { name: 'benefits_te', label: 'Benefits in Telugu', type: 'lines', hint: 'One per line.' },
+      { name: 'fotd_discount_percent', label: 'Fan of the Day discount (%)', type: 'number', min: 0 },
+      { name: 'can_post_in_clubs', label: 'Can post in fan clubs', type: 'checkbox', initial: true },
+      { name: 'animated_reactions', label: 'Can use animated reactions', type: 'checkbox', initial: true },
+      { name: 'can_hide_club_posts', label: 'Can hide posts in fan clubs (super members)', type: 'checkbox', hint: 'Hidden posts are recorded. The author can appeal and club admins can bring them back.' },
+      { name: 'terms', label: 'Terms, including renewal, cancellation and refunds', type: 'textarea', max: 2000 }, order, { ...active, label: 'On sale', initial: false }],
+  },
+  'fotd-slots': {
+    title: 'Fan of the Day slots', one: 'slot', description: 'Times use your computer’s time zone. The date and time of a booked slot cannot change.',
+    columns: [c('slot_date', 'Date', 'date'), c('label', 'Slot'), c('starts_at', 'Starts', 'datetime'), c('ends_at', 'Ends', 'datetime'), c('price', 'Price', 'money'), c('booked', 'Booked', 'bool'), c('is_active', 'Open', 'bool')],
+    fields: [{ name: 'slot_date', label: 'Date', type: 'date', required: true }, { name: 'label', label: 'Slot name', required: true, initial: 'Full day', max: 60 },
+      { name: 'starts_at', label: 'Starts', type: 'datetime', required: true }, { name: 'ends_at', label: 'Ends', type: 'datetime', required: true },
+      { name: 'price', label: 'Price (₹)', type: 'rupees', min: 0, required: true, hint: 'Use 0 for a free slot. Paid slots start at ₹10.' }, { ...active, label: 'Open for booking' }],
+  },
+  'points-rewards': {
+    title: 'Rewards', one: 'reward', noDelete: true, description: 'Movie ticket vouchers are sent by hand by the team after a member asks for one.', columns: [c('name', 'Name'), c('cost', 'AB coins', 'number'), live],
+    fields: [name, nameTe, { name: 'description', label: 'Description', type: 'textarea', max: 500 }, { name: 'cost', label: 'Cost in AB coins', type: 'number', min: 1, required: true }, { ...active, initial: false }],
+  },
+  banners: {
+    title: 'Banners', one: 'banner', columns: [c('title', 'Title'), c('starts_at', 'Starts', 'datetime'), c('ends_at', 'Ends', 'datetime'), c('sort_order', 'Position', 'number'), live],
+    fields: [{ ...title, max: 120 }, { ...titleTe, max: 120 }, link('link_url', 'Link', { required: false, nullable: true, hint: 'A full https:// link.' }), { name: 'media_id', label: 'Image', type: 'media', nullable: true },
+      { name: 'starts_at', label: 'Starts', type: 'datetime', nullable: true }, { name: 'ends_at', label: 'Ends', type: 'datetime', nullable: true }, order, { ...active, initial: false }],
+  },
+  'language-strings': {
+    title: 'App text', one: 'text', description: 'Replaces the app’s built-in wording without a new release.',
+    columns: [c('language', 'Language'), c('key', 'Key'), c('value', 'Text')],
+    fields: [language, { name: 'key', label: 'Key', required: true, max: 80, hint: 'The key used in the app, such as home.title.' }, { name: 'value', label: 'Text', type: 'textarea', required: true, max: 1000 }],
+  },
+  'legal-pages': {
+    title: 'Legal pages', one: 'page', description: 'Have these reviewed before launch. If the terms change, update the terms version in Platform settings too.',
+    columns: [c('title', 'Title'), c('slug', 'Page'), c('language', 'Language'), c('updated_at', 'Updated', 'datetime')],
+    fields: [{ name: 'slug', label: 'Page', required: true, max: 40, hint: 'The apps use “terms” and “privacy”.' }, language, { ...title, max: 120 }, { name: 'body', label: 'Content', type: 'textarea', rows: 14, required: true, max: 50000 }],
+  },
+}

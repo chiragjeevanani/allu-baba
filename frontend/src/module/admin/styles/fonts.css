@@ -1,0 +1,35 @@
+/*
+ * Anek Telugu covers both Telugu and English. Its built-in spacing leaves room for tall Telugu letters,
+ * which makes text in buttons and menus look too high. The two override values centre it.
+ */
+@font-face {
+  font-family: 'Anek Telugu Admin';
+  font-display: swap;
+  font-weight: 100 800;
+  ascent-override: 96%;
+  descent-override: 30%;
+  line-gap-override: 0%;
+  src: url('@fontsource-variable/anek-telugu/files/anek-telugu-telugu-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0951-0952, U+0964-0965, U+0C00-0C7F, U+1CDA, U+1CF2, U+200C-200D, U+25CC;
+}
+/* Includes the rupee sign (₹, U+20B9). */
+@font-face {
+  font-family: 'Anek Telugu Admin';
+  font-display: swap;
+  font-weight: 100 800;
+  ascent-override: 96%;
+  descent-override: 30%;
+  line-gap-override: 0%;
+  src: url('@fontsource-variable/anek-telugu/files/anek-telugu-latin-ext-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0100-02BA, U+1E00-1E9F, U+20A0-20AB, U+20AD-20C0;
+}
+@font-face {
+  font-family: 'Anek Telugu Admin';
+  font-display: swap;
+  font-weight: 100 800;
+  ascent-override: 96%;
+  descent-override: 30%;
+  line-gap-override: 0%;
+  src: url('@fontsource-variable/anek-telugu/files/anek-telugu-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+2000-206F, U+20AC, U+2122, U+2212;
+}

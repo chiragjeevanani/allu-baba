@@ -1,0 +1,12 @@
+# Secrets and local settings
+.env
+.env.*
+!.env.example
+.vercel
+
+# The client's handover documents stay out of the code repository.
+/*.pdf
+
+node_modules
+*.log
+.DS_Store
