@@ -71,6 +71,20 @@ j.get('/jobs', { summary: 'Open jobs that have been approved', query: pageQuery.
 })
 j.get('/jobs/mine', { summary: 'Jobs you submitted, with review notes', auth: 'member', query: pageQuery, paginated: true }, ({ user, query }) =>
   paginate('jobs', { submitted_by: user.id }, query, { map: async (rows) => (await withCategory(rows)).map((job) => ({ ...publicJob(job), review_reason: job.review_reason })) }))
+// Members apply on the employer's own email, phone or site. Tapping Apply records the job, so members can keep track.
+j.get('/jobs/applied', { summary: 'Jobs you tapped Apply on, newest first', auth: 'member', query: pageQuery, paginated: true }, ({ user, query }) =>
+  paginatePipeline('job_applications', [
+    { $match: { user_id: user.id } },
+    { $lookup: { from: 'jobs', localField: 'job_id', foreignField: 'id', as: 'job' } },
+    { $unwind: '$job' },
+    { $replaceRoot: { newRoot: { $mergeObjects: ['$job', { applied_at: '$created_at' }] } } },
+    { $sort: { applied_at: -1, id: 1 } },
+  ], query, { map: async (rows) => (await withCategory(rows)).map((job) => ({ ...publicJob(job), applied_at: job.applied_at })) }))
+j.post('/jobs/:id/applied', { summary: 'Record that you applied for a job', auth: 'member', params: idParams }, async ({ user, params }) => {
+  if (!(await db.exists('jobs', { id: params.id, ...await liveJobs() }))) throw notFound('Job')
+  await db.insertIfNew('job_applications', { user_id: user.id, job_id: params.id }, {})
+})
+
 j.get('/jobs/:id', { summary: 'View a job', params: idParams }, async ({ user, params }) => {
   const found = await db.one('jobs', { id: params.id, $or: [{ submitted_by: user?.id ?? null }, await liveJobs()] })
   if (!found) throw notFound('Job')

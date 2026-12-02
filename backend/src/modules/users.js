@@ -286,18 +286,23 @@ p.get('/profiles/:id', { summary: 'View a profile by id or username. Private pro
   // Private clubs only show to the member themselves and to other members of that club.
   const viewerClubs = user ? new Set((await db.find('fan_club_members', { user_id: user.id, status: 'active' })).map((m) => m.club_id)) : new Set()
   const shown = clubs.filter((c) => c.visibility === 'public' || profile.id === user?.id || viewerClubs.has(c.id))
+  const stars = await byId('celebrities', shown.map((c) => c.celebrity_id))
   const subscription = await currentSubscription(profile.id)
   return {
     ...withoutInternal(profile), ...(await favouritesOf(profile.id)), fan_of: await fanOf(own),
     links: { instagram: own.instagram_url ?? null, youtube: own.youtube_url ?? null }, interests: own.interests,
-    clubs: shown.map((c) => ({ id: c.id, name: c.name })),
+    // A picture for each club: the star's photo for a star's club, otherwise the cover.
+    clubs: shown.map((c) => ({ id: c.id, name: c.name, is_official: Boolean(c.is_official), photo_url: publicMediaUrl(stars.get(c.celebrity_id)?.photo_media_id ?? c.cover_media_id) })),
     plan: subscription && { name: subscription.name, name_te: subscription.name_te },
   }
 })
 
-p.get('/profiles/:id/posts', { summary: "A member's posts that you are allowed to see", params: profileParams, query: pageQuery, paginated: true }, async ({ user, params, query }) => {
+p.get('/profiles/:id/posts', {
+  summary: "A member's posts that you are allowed to see. kind=video lists only their videos.", params: profileParams, paginated: true,
+  query: pageQuery.extend({ kind: z.enum(['video', 'photo', 'text', 'link']).optional() }),
+}, async ({ user, params, query }) => {
   const profile = await findProfile(user, params.id)
-  return listPosts(user, query, { author_id: profile.id, club_id: null })
+  return listPosts(user, query, { author_id: profile.id, club_id: null, ...(query.kind && { kind: query.kind }) })
 })
 
 for (const [name, mine, theirs] of [['followers', 'followee_id', 'follower_id'], ['following', 'follower_id', 'followee_id']]) {

@@ -118,3 +118,8 @@ export function compact(n = 0) {
   if (n < 1000000) return `${(n / 1000).toFixed(n < 10000 ? 1 : 0).replace(/\.0$/, '')}K`
   return `${(n / 1000000).toFixed(1).replace(/\.0$/, '')}M`
 }
+
+/** Shares a link to a profile, or copies it. Returns true when it was copied. Matches mobile/src/screens/MyProfile.js. */
+export function shareProfile(t, profile) {
+  return shareText(t('me.shareText', { name: profile.display_name, link: `${window.location.origin}/u/${profile.username}` })).catch(() => false)
+}

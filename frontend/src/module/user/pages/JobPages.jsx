@@ -3,7 +3,6 @@ import { useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { api } from '../api/client'
 import PagedList from '../components/PagedList'
-import { LinkButton } from '../components/shared'
 import { Button, Choices, Field, Loading, Notice, Page, Press, Problem, Section, Status, Txt } from '../components/ui'
 import { useApp } from '../context/appContext'
 import { useAction, useDelayed, useFormat, useGet, useGoBack, useJobCategories, usePaged } from '../hooks'
@@ -46,6 +45,12 @@ export function JobsPage() {
   )
 }
 
+/** Jobs the member tapped Apply on. */
+export function AppliedJobsPage() {
+  const { t } = useApp()
+  return <PagedList result={usePaged('/jobs/applied')} empty={t('applied.empty')} renderItem={(job) => <JobRow job={job} />} />
+}
+
 export function MyJobsPage() {
   const { t } = useApp()
   return <PagedList result={usePaged('/jobs/mine')} empty={t('jobs.noneMine')} renderItem={(job) => <JobRow job={job} mine />} />
@@ -54,7 +59,7 @@ export function MyJobsPage() {
 const Detail = ({ label, value }) => (value ? <div><Txt kind="label">{label}</Txt><Txt>{value}</Txt></div> : null)
 
 export function JobPage() {
-  const { t, pick } = useApp()
+  const { t, pick, ready } = useApp()
   const { date } = useFormat()
   const { id } = useParams()
   const result = useGet(`/jobs/${id}`)
@@ -82,7 +87,9 @@ export function JobPage() {
           {job.status === 'approved' && (
             <Section title={t('jobs.apply')}>
               <Txt>{job.apply_value}</Txt>
-              <LinkButton kind="primary" url={applyUrl} title={t(`jobs.apply.${job.apply_method}`)} />
+              {/* Kept in Jobs Applied, so members can keep track. */}
+              <Button icon="external-link" title={t(`jobs.apply.${job.apply_method}`)} href={applyUrl}
+                onClick={() => ready && !job.is_mine && api.post(`/jobs/${job.id}/applied`).catch(() => {})} />
             </Section>
           )}
           {job.is_mine ? (

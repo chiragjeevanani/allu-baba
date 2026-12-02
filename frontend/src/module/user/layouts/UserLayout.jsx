@@ -7,7 +7,7 @@ import { Avatar, Button, Icon, IconButton, Loading, Press, Problem, Row, Section
 import { useApp } from '../context/appContext'
 import { useGet, useGoBack, useMemberOnly, usePaged } from '../hooks'
 import { OnboardingPage } from '../pages/ProfileForm'
-import { displayClass, video } from '../utils'
+import { displayClass, shareProfile, video } from '../utils'
 
 // Create is the big button in the middle. It opens the post editor.
 const TABS = [['/', 'Home', 'house'], ['/clubs', 'Clubs', 'users-round'], [null, 'Create', 'plus'], ['/discover', 'Discover', 'compass'], ['/me', 'Me', 'user']]
@@ -21,16 +21,24 @@ const MENU = [
 const Badge = ({ count }) => (count > 0 ? <span className="badge">{count > 99 ? '99+' : count}</span> : null)
 
 /** The app's top bar. On desktop it becomes the page heading. */
-function AppBar({ title, isTab, isHome, plain }) {
-  const { t } = useApp()
+function AppBar({ title, isTab, isHome, isMe, plain }) {
+  const { t, user, ready } = useApp()
   const goBack = useGoBack()
   const brand = title === 'ALLU BABA'
   return (
     <header className={`appbar${isTab || plain ? ' appbar-no-back' : ''}`}>
       {!isTab && !plain && <IconButton icon="arrow-left" size={24} color="cream" label={t('common.back')} onClick={goBack} />}
+      {isMe && <span className="appbar-crown"><Icon name="crown" size={24} color="accent" /></span>}
+      {title === t('me.about') && <span className="appbar-crown-end"><Icon name="crown" size={24} color="accent" /></span>}
       <span className={`appbar-title ${displayClass(title)}${brand ? ' appbar-brand' : ''}${!isTab && !plain ? ' appbar-small' : ''}`}>
         {isHome ? <><span className="mobile-only">{title}</span><span className="desktop-only">{t('tabs.Home')}</span></> : title}
       </span>
+      {isMe && ready && (
+        <Row className="appbar-actions">
+          <IconButton icon="share-2" color="cream" label={t('me.share')} onClick={() => shareProfile(t, user)} />
+          <IconButton icon="settings" color="cream" label={t('me.about')} to="/me/about" />
+        </Row>
+      )}
       {isHome && (
         <Row className="appbar-actions mobile-only">
           <IconButton icon="search" color="cream" label={t('screen.search')} to="/search" />
@@ -148,7 +156,7 @@ export default function UserLayout() {
       {!onboarding && <Sidebar unread={unread} />}
       <div className={`column layout-${layout}`}>
         {/* Home and signing up draw their own headers. */}
-        {!onboarding && pathname !== '/' && <AppBar title={title} isTab={tab} plain={false} />}
+        {!onboarding && pathname !== '/' && <AppBar title={title} isTab={tab} isMe={pathname === '/me'} plain={false} />}
         <main id="content" tabIndex={-1} className="main">{onboarding ? <OnboardingPage /> : <Outlet />}</main>
         {tab && <TabBar unread={unread} />}
       </div>

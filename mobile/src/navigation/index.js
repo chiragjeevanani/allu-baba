@@ -3,6 +3,7 @@ import {
   createNavigationContainerRef,
   DefaultTheme,
   NavigationContainer,
+  useNavigation,
 } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useQueryClient } from '@tanstack/react-query';
@@ -11,7 +12,7 @@ import { StyleSheet, View } from 'react-native';
 import { AppHeader, AppTabBar } from '../components/bars';
 import { reduceMotion } from '../components/motion';
 import DialogHost from '../components/DialogHost';
-import { Loading, Problem } from '../components/ui';
+import { Icon, IconButton, Loading, Problem, Row } from '../components/ui';
 import { useApp } from '../context/AppContext';
 import { usePaged } from '../hooks';
 import { listenForPush } from '../lib/push';
@@ -23,6 +24,7 @@ import * as Clubs from '../screens/ClubScreens';
 import * as Fotd from '../screens/FanOfTheDayScreens';
 import * as Feed from '../screens/FeedScreens';
 import * as Jobs from '../screens/JobScreens';
+import * as Me from '../screens/MyProfile';
 import * as Profiles from '../screens/ProfileScreens';
 import { colors } from '../theme';
 
@@ -36,6 +38,11 @@ const appTabBar = props => <AppTabBar {...props} />;
 // [name, component, title key]
 const SCREENS = [
   ['Alerts', Account.NotificationsScreen, 'tabs.Alerts'],
+  ['AboutMe', Me.AboutMeScreen, 'me.about'],
+  ['MyPosts', Me.MyPostsScreen, 'about.posts'],
+  ['MyVideos', Me.MyVideosScreen, 'about.videos'],
+  ['Achievements', Me.AchievementsScreen, 'about.achievements'],
+  ['AppliedJobs', Jobs.AppliedJobsScreen, 'about.applied'],
   ['Post', Feed.PostScreen, 'screen.post'],
   ['CreatePost', Feed.CreatePostScreen, 'screen.createPost'],
   ['Search', Feed.SearchScreen, 'screen.search'],
@@ -83,6 +90,21 @@ const SCREENS = [
   ['DeleteAccount', Account.DeleteAccountScreen, 'delete.title'],
 ];
 
+/** Share and settings at the top of My Profile. Settings opens About Me. */
+function MeActions() {
+  const { t, user, ready } = useApp();
+  const navigation = useNavigation();
+  if (!ready) return null;
+  return (
+    <Row style={styles.actions}>
+      <IconButton icon="share-2" color={colors.cream} label={t('me.share')} onPress={() => Me.shareProfile(t, user)} />
+      <IconButton icon="settings" color={colors.cream} label={t('me.about')} onPress={() => navigation.navigate('AboutMe')} />
+    </Row>
+  );
+}
+const meActions = () => <MeActions />;
+const crown = () => <Icon name="crown" size={24} color={colors.accent} />;
+
 // Create is the big button in the middle. It opens the post editor, so its screen is never shown.
 const Nothing = () => null;
 const TABS = [
@@ -121,8 +143,12 @@ function Tabs() {
             tabBarIconName: icon,
             // Home draws its own header, with the banners and the logo.
             ...(name === 'Home' && { headerShown: false }),
-            ...(name === 'Me' &&
-              unread > 0 && { tabBarBadge: unread > 99 ? '99+' : unread }),
+            ...(name === 'Me' && {
+              title: t('me.title'),
+              titleIcon: crown,
+              headerRight: meActions,
+              ...(unread > 0 && { tabBarBadge: unread > 99 ? '99+' : unread }),
+            }),
           }}
         />
       ))}
@@ -231,6 +257,7 @@ export default function Navigation() {
                 component={component}
                 options={{
                   title: t(title),
+                  ...(name === 'AboutMe' && { headerRight: crown }),
                   ...(RISE.includes(name) &&
                     !reduceMotion() && { animation: 'slide_from_bottom' }),
                 }}
@@ -253,5 +280,6 @@ export default function Navigation() {
 }
 
 const styles = StyleSheet.create({
+  actions: { gap: 0, paddingRight: 4 },
   error: { flex: 1, padding: 24, backgroundColor: colors.page },
 });

@@ -110,7 +110,7 @@ export function useCountdown() {
 export function useFormat() {
   const { language, t } = useApp()
   return useMemo(() => {
-    const day = new Intl.DateTimeFormat(language === 'te' ? 'te-IN' : 'en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+    const day = new Intl.DateTimeFormat({ te: 'te-IN', hi: 'hi-IN' }[language] ?? 'en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
     const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 })
     const rupeesPaise = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2, maximumFractionDigits: 2 })
     return {

@@ -1,13 +1,12 @@
 import { useNavigation, useRoute } from '@react-navigation/native';
 import React from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import PagedList from '../components/PagedList';
 import PostCard from '../components/PostCard';
 import {
   Avatar,
   Button,
   Empty,
-  Icon,
   Loading,
   MenuItem,
   Page,
@@ -19,144 +18,11 @@ import { useApp } from '../context/AppContext';
 import { useAction, useGet, useMemberOnly, usePaged } from '../hooks';
 import { Alert } from '../lib/alert';
 import { api } from '../lib/api';
-import { openLink } from '../lib/links';
 import { colors } from '../theme';
 import { PersonRow } from './FeedScreens';
+import { MyActions, ProfileHero, shareProfile } from './MyProfile';
 
 const renderPost = ({ item }) => <PostCard post={item} />;
-
-function Count({ value, label, onPress }) {
-  return (
-    <Pressable
-      accessibilityRole={onPress ? 'button' : 'text'}
-      disabled={!onPress}
-      onPress={onPress}
-      style={s.count}
-    >
-      <Txt kind="heading">{value}</Txt>
-      <Txt kind="small" color={colors.muted}>
-        {label}
-      </Txt>
-    </Pressable>
-  );
-}
-
-function ProfileHeader({ profile, children }) {
-  const { t, pick } = useApp();
-  const navigation = useNavigation();
-  const people = kind =>
-    profile.can_view
-      ? () => navigation.push('People', { id: profile.id, kind })
-      : undefined;
-  const favourites = [
-    ...(profile.favourite_celebrities ?? []),
-    ...(profile.favourite_movies ?? []),
-    ...(profile.favourite_genres ?? []),
-  ].map(item => pick(item, 'name'));
-  const interests = [...favourites, ...(profile.interests ?? [])];
-  return (
-    <View style={s.header}>
-      <Row style={s.headerTop}>
-        <Avatar person={profile} size={76} />
-        <View style={s.flex}>
-          <Txt kind="title" accessibilityRole="header">
-            {profile.display_name}
-          </Txt>
-          <Txt color={colors.muted}>@{profile.username}</Txt>
-          {profile.city ? <Txt color={colors.muted}>{profile.city}</Txt> : null}
-        </View>
-      </Row>
-      {profile.plan && (
-        <Row>
-          <Icon name="crown" size={18} color={colors.wait} />
-          <Txt kind="small" color={colors.wait}>
-            {t('profile.plan', { plan: pick(profile.plan, 'name') })}
-          </Txt>
-        </Row>
-      )}
-      {profile.fan_of && (
-        <Pressable
-          accessibilityRole="button"
-          disabled={!profile.fan_of.club_id}
-          onPress={() =>
-            navigation.navigate('Club', { id: profile.fan_of.club_id })
-          }
-          style={s.fanOf}
-        >
-          <Icon name="star" size={18} color={colors.onAccent} />
-          <Txt kind="label" color={colors.onAccent}>
-            {t('profile.fanOf', { name: pick(profile.fan_of, 'name') })}
-          </Txt>
-        </Pressable>
-      )}
-      {profile.bio ? <Txt>{profile.bio}</Txt> : null}
-      {(profile.links?.instagram ||
-        profile.links?.youtube ||
-        profile.instagram_url ||
-        profile.youtube_url) && (
-        <Row style={s.links}>
-          {[
-            [
-              'instagram',
-              profile.links?.instagram ?? profile.instagram_url,
-              'camera',
-            ],
-            [
-              'youtube',
-              profile.links?.youtube ?? profile.youtube_url,
-              'circle-play',
-            ],
-          ]
-            .filter(([, url]) => url)
-            .map(([name, url, icon]) => (
-              <Button
-                key={name}
-                kind="secondary"
-                icon={icon}
-                title={t(`profile.${name}`)}
-                onPress={() => openLink(url, t('error.link'))}
-              />
-            ))}
-        </Row>
-      )}
-      <Row style={s.counts}>
-        <Count value={profile.posts} label={t('profile.posts')} />
-        <Count
-          value={profile.followers}
-          label={t('profile.followers')}
-          onPress={people('followers')}
-        />
-        <Count
-          value={profile.following}
-          label={t('profile.following')}
-          onPress={people('following')}
-        />
-      </Row>
-      {interests.length > 0 && (
-        <View>
-          <Txt kind="label">{t('profile.favourites')}</Txt>
-          <Txt color={colors.muted}>{interests.join(', ')}</Txt>
-        </View>
-      )}
-      {profile.clubs?.length > 0 && (
-        <View>
-          <Txt kind="label">{t('tabs.Clubs')}</Txt>
-          {profile.clubs.map(club => (
-            <Pressable
-              key={club.id}
-              accessibilityRole="button"
-              style={s.club}
-              onPress={() => navigation.navigate('Club', { id: club.id })}
-            >
-              <Txt color={colors.accent}>{club.name}</Txt>
-            </Pressable>
-          ))}
-        </View>
-      )}
-      {children}
-    </View>
-  );
-}
 
 function OtherActions({ profile }) {
   const { t } = useApp();
@@ -189,12 +55,22 @@ function OtherActions({ profile }) {
     ] ?? 'profile.follow';
   return (
     <>
-      <Button
-        kind={profile.follow_status ? 'secondary' : 'primary'}
-        title={t(followText)}
-        busy={follow.isPending}
-        onPress={() => memberOnly(() => follow.mutate())}
-      />
+      <Row style={s.mainActions}>
+        <Button
+          kind={profile.follow_status ? 'secondary' : 'primary'}
+          title={t(followText)}
+          busy={follow.isPending}
+          onPress={() => memberOnly(() => follow.mutate())}
+          style={s.mainAction}
+        />
+        <Button
+          kind="secondary"
+          icon="share-2"
+          title={t('me.share')}
+          onPress={() => shareProfile(t, profile)}
+          style={s.mainAction}
+        />
+      </Row>
       <Row style={s.wrap}>
         <Button
           kind="secondary"
@@ -231,10 +107,19 @@ function Profile({ id, children }) {
   if (profile.error)
     return <Problem error={profile.error} onRetry={profile.refetch} />;
   const header = (
-    <ProfileHeader profile={profile.data}>
-      {children ??
-        (!profile.data.is_me && <OtherActions profile={profile.data} />)}
-    </ProfileHeader>
+    <ProfileHero
+      profile={profile.data}
+      actions={
+        children ??
+        (profile.data.is_me ? (
+          <MyActions profile={profile.data} />
+        ) : (
+          <View style={s.others}>
+            <OtherActions profile={profile.data} />
+          </View>
+        ))
+      }
+    />
   );
   if (!profile.data.can_view) {
     return (
@@ -277,32 +162,7 @@ export function MeScreen() {
       </Page>
     );
   }
-  const item = (icon, title, screen, detail) => (
-    <MenuItem
-      icon={icon}
-      title={t(title)}
-      detail={detail}
-      onPress={() => navigation.navigate(screen)}
-    />
-  );
-  return (
-    <Profile id={user.id}>
-      <Button
-        kind="secondary"
-        icon="square-pen"
-        title={t('profile.edit')}
-        onPress={() => navigation.navigate('EditProfile')}
-      />
-      <View style={s.menu}>
-        {item('users-round', 'profile.requests', 'FollowRequests')}
-        {item('bookmark', 'post.saved', 'Saved')}
-        {item('crown', 'membership.title', 'Membership')}
-        {item('gift', 'points.title', 'Points')}
-        {item('briefcase', 'jobs.mine', 'MyJobs')}
-        {item('settings', 'settings.title', 'Settings')}
-      </View>
-    </Profile>
-  );
+  return <Profile id={user.id} />;
 }
 
 export function PeopleScreen() {
@@ -383,6 +243,9 @@ export function BlockedScreen() {
 export { EditProfileScreen } from './ProfileForm';
 
 const s = StyleSheet.create({
+  mainActions: { gap: 10 },
+  mainAction: { flex: 1, minHeight: 54, borderRadius: 27 },
+  others: { gap: 10 },
   flex: { flex: 1 },
   wrap: { flexWrap: 'wrap' },
   noPadding: { padding: 0 },

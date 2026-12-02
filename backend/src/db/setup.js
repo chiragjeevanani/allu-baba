@@ -117,6 +117,8 @@ const INDEXES = [
   ['migrations', { key: 1 }, { unique: true }],
   ['user_profiles', { designation_id: 1 }],
   ['post_shares', { post_id: 1, user_id: 1 }, { unique: true }],
+  ['job_applications', { user_id: 1, job_id: 1 }, { unique: true }],
+  ['job_applications', { user_id: 1, created_at: -1 }],
   ['points_rewards', { cost: 1 }],
   ['tv_programmes', { channel_id: 1 }],
   ['grievances', { status: 1, created_at: -1 }],

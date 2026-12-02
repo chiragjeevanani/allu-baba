@@ -12,6 +12,7 @@ import * as Jobs from '../pages/JobPages'
 import { HomePage } from '../pages/HomePage'
 import * as Profiles from '../pages/ProfilePages'
 import { EditProfilePage } from '../pages/ProfileForm'
+import * as Me from '../pages/MyProfile'
 
 function NotFound() {
   const { t } = useApp()
@@ -33,7 +34,11 @@ const ROUTES = [
   ['/clubs', <Clubs.ClubsPage />, 'tabs.Clubs', { tab: true, ...grid }],
   ['/discover', <Cinema.DiscoverPage />, 'tabs.Discover', { tab: true, ...grid }],
   ['/alerts', <Account.NotificationsPage />, 'tabs.Alerts', feed],
-  ['/me', <Profiles.MePage />, 'tabs.Me', { tab: true, ...feed }],
+  ['/me', <Profiles.MePage />, 'me.title', { tab: true, ...feed }],
+  ['/me/about', <Me.AboutMePage />, 'me.about', member],
+  ['/me/posts', <Me.MyPostsPage />, 'about.posts', { ...member, ...feed }],
+  ['/me/videos', <Me.MyVideosPage />, 'about.videos', { ...member, ...feed }],
+  ['/me/achievements', <Me.AchievementsPage />, 'about.achievements', member],
   ['/login', <LoginPage />, 'ALLU BABA'],
 
   ['/posts/:id', <Feed.PostPage />, 'screen.post', feed],
@@ -70,6 +75,7 @@ const ROUTES = [
   ['/jobs', <Jobs.JobsPage />, 'discover.Jobs', grid],
   ['/jobs/new', <Jobs.NewJobPage />, 'jobs.submit', member],
   ['/jobs/mine', <Jobs.MyJobsPage />, 'jobs.mine', { ...member, ...feed }],
+  ['/jobs/applied', <Jobs.AppliedJobsPage />, 'about.applied', { ...member, ...feed }],
   ['/jobs/:id', <Jobs.JobPage />, 'screen.job'],
   ['/jobs/:id/edit', <Jobs.EditJobPage />, 'jobs.submit', member],
 

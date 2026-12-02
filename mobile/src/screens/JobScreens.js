@@ -23,7 +23,7 @@ import {
 import { Alert } from '../lib/alert';
 import { api } from '../lib/api';
 import { colors } from '../theme';
-import { LinkButton } from './CinemaScreens';
+import { openLink } from '../lib/links';
 import { useDelayed } from './FeedScreens';
 
 function useCategories() {
@@ -114,6 +114,18 @@ export function JobsScreen() {
   );
 }
 
+/** Jobs the member tapped Apply on. */
+export function AppliedJobsScreen() {
+  const { t } = useApp();
+  return (
+    <PagedList
+      result={usePaged('/jobs/applied')}
+      empty={t('applied.empty')}
+      renderItem={({ item }) => <JobRow job={item} />}
+    />
+  );
+}
+
 export function MyJobsScreen() {
   const { t } = useApp();
   return (
@@ -134,7 +146,7 @@ const Detail = ({ label, value }) =>
   ) : null;
 
 export function JobScreen() {
-  const { t, pick } = useApp();
+  const { t, pick, ready } = useApp();
   const { date } = useFormat();
   const navigation = useNavigation();
   const memberOnly = useMemberOnly();
@@ -184,10 +196,14 @@ export function JobScreen() {
           {job.status === 'approved' && (
             <Section title={t('jobs.apply')}>
               <Txt selectable>{job.apply_value}</Txt>
-              <LinkButton
-                kind="primary"
-                url={applyUrl}
+              <Button
+                icon="external-link"
                 title={t(`jobs.apply.${job.apply_method}`)}
+                onPress={() => {
+                  // Kept in Jobs Applied, so members can keep track.
+                  if (ready && !job.is_mine) api.post(`/jobs/${job.id}/applied`).catch(() => {});
+                  openLink(applyUrl, t('error.link'));
+                }}
               />
             </Section>
           )}

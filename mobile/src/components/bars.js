@@ -26,6 +26,7 @@ export function AppHeader({ navigation, route, options, back }) {
             onPress={navigation.goBack}
           />
         )}
+        {options.titleIcon?.()}
         <Txt
           kind="title"
           accessibilityRole="header"

@@ -94,7 +94,7 @@ export function useUpdatePost() {
 export function useFormat() {
   const { language, t } = useApp();
   return useMemo(() => {
-    const locale = language === 'te' ? 'te-IN' : 'en-IN';
+    const locale = { te: 'te-IN', hi: 'hi-IN' }[language] ?? 'en-IN';
     const day = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', year: 'numeric' });
     const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
     const rupeesPaise = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2, maximumFractionDigits: 2 });

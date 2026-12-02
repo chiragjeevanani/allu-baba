@@ -204,7 +204,7 @@ r.post('/admin/deletions/:id/complete', {
   await tx.removeMany('posts', { id: { $in: postIds } })
   await tx.updateMany('comments', { author_id: userId }, { $set: { body: '', status: 'removed', moderation_note: 'Deleted by author' } })
   for (const [collection, field] of [
-    ['reactions', 'user_id'], ['saved_posts', 'user_id'], ['follows', 'follower_id'], ['follows', 'followee_id'], ['blocks', 'blocker_id'], ['blocks', 'blocked_id'],
+    ['reactions', 'user_id'], ['saved_posts', 'user_id'], ['job_applications', 'user_id'], ['follows', 'follower_id'], ['follows', 'followee_id'], ['blocks', 'blocker_id'], ['blocks', 'blocked_id'],
     ['user_favourites', 'user_id'], ['user_job_interests', 'user_id'], ['fan_club_members', 'user_id'], ['club_admin_requests', 'user_id'],
     ['notifications', 'user_id'], ['notification_preferences', 'user_id'], ['user_roles', 'user_id'], ['device_tokens', 'user_id'], ['user_sessions', 'user_id'],
   ]) await tx.removeMany(collection, { [field]: userId })

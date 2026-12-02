@@ -88,3 +88,31 @@ describe('Home', () => {
     assert.deepEqual((await guest.get('/app/bootstrap', 200)).body.banners.map((b) => b.title), ['Big release'])
   })
 })
+
+describe('My profile and About me', () => {
+  test('jobs I applied for are kept, and only live jobs can be recorded', async () => {
+    const [poster, seeker] = [await member('Poster'), await member('Seeker')]
+    const category = await db.one('job_categories', { name: 'Acting' })
+    const deadline = new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10)
+    const job = (await poster.post('/jobs', {
+      category_id: category.id, title: 'Lead role audition', organisation: 'Test Films', location: 'Hyderabad',
+      description: 'A long enough description for this test job posting.', apply_method: 'email', apply_value: 'jobs@example.com', deadline,
+    }, 201)).body
+    await seeker.post(`/jobs/${job.id}/applied`, {}, 404) // not approved yet
+    await admin.post(`/admin/jobs/${job.id}/decision`, { status: 'approved', reason: 'Looks fine' }, 200)
+    await seeker.post(`/jobs/${job.id}/applied`, {}, 204)
+    await seeker.post(`/jobs/${job.id}/applied`, {}, 204)
+    const applied = (await seeker.get('/jobs/applied', 200)).body.items
+    assert.deepEqual(applied.map((x) => [x.id, x.title, Boolean(x.applied_at)]), [[job.id, 'Lead role audition', true]])
+    assert.equal(applied[0].submitted_by, undefined)
+    assert.equal((await poster.get('/jobs/applied', 200)).body.items.length, 0)
+  })
+  test('a profile lists videos on their own, and clubs with pictures', async () => {
+    const user = await member('Video Maker')
+    await user.post('/posts', { body: 'just text' }, 201)
+    assert.equal((await guest.get(`/profiles/${user.id}/posts?kind=video`, 200)).body.items.length, 0)
+    assert.equal((await guest.get(`/profiles/${user.id}/posts`, 200)).body.items.length, 1)
+    const club = (await guest.get(`/profiles/${user.id}`, 200)).body.clubs.find((c) => c.id === star.club)
+    assert.deepEqual([club.is_official, 'photo_url' in club], [true, true])
+  })
+})

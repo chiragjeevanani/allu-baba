@@ -739,3 +739,69 @@
   }
 }
 @keyframes user-slide-in { from { translate: -100% 0; } to { translate: 0 0; } }
+
+/* ── My Profile and About Me (client's designs, 2 Dec 2026). Sizes match MyProfile.js in mobile/src. ── */
+.web {
+  .appbar-crown { display: flex; margin-right: 6px; }
+  .appbar-crown-end { order: 3; display: flex; padding-right: 12px; }
+  .profile-hero { position: relative; gap: 12px; padding: 12px 12px 14px; overflow: hidden; }
+  .profile-back { position: absolute; top: 0; left: 0; right: 0; width: 100%; height: 260px; opacity: .35; filter: blur(18px); transform: scale(1.1); }
+  .profile-shade { position: absolute; top: 160px; left: 0; right: 0; height: 100px; background: rgba(11, 8, 5, .4); }
+  .profile-top { flex-direction: row; gap: 12px; }
+  .profile-left { flex: none; align-items: center; gap: 10px; }
+  .profile-ring { position: relative; display: flex; padding: 3px; border: 3px solid var(--accent); border-radius: 70px; box-shadow: var(--glow-strong); }
+  .profile-camera {
+    position: absolute; right: -2px; bottom: 2px; align-items: center; justify-content: center; width: 42px; height: 42px;
+    border: 2px solid var(--accent); border-radius: 21px; background: #1F1810; color: var(--cream);
+  }
+  .profile-badge {
+    display: flex; flex-direction: row; align-items: center; gap: 6px; min-height: 38px; max-width: 160px; padding: 4px 14px;
+    border: 1.5px solid var(--accent); border-radius: 20px; background: rgba(11, 8, 5, .6); box-shadow: var(--glow-soft);
+  }
+  .profile-badge-text { flex-shrink: 1; min-width: 0; font-size: 14px; line-height: 18px; font-weight: 700; }
+  .profile-right { flex: 1 1 0; min-width: 0; gap: 2px; padding-top: 4px; }
+  .profile-name-row { flex-direction: row; align-items: center; gap: 6px; margin-top: 6px; }
+  .profile-name { flex-shrink: 1; min-width: 0; margin: 0; color: var(--cream); font-size: 22px; line-height: 28px; font-weight: 700; }
+  .profile-place-row { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+  .profile-place { display: flex; flex-direction: row; flex-shrink: 1; align-items: center; gap: 4px; min-width: 0; }
+  .profile-active { display: flex; flex-direction: row; align-items: center; gap: 6px; padding: 2px 10px; border: 1.5px solid var(--good); border-radius: 14px; background: rgba(76, 208, 125, .12); }
+  .profile-active-dot { display: block; width: 9px; height: 9px; border-radius: 5px; background: var(--good); }
+  .profile-quote { position: relative; font-size: 17px; line-height: 25px; font-style: italic; text-align: center; }
+  .profile-stats { position: relative; flex-direction: row; padding: 12px 0; border-radius: 22px; }
+  .stat { flex: 1 1 0; align-items: center; gap: 2px; min-width: 0; & + .stat { border-left: 1px solid rgba(245, 184, 58, .4); } }
+  .stat-value { font-size: 22px; line-height: 28px; font-weight: 700; }
+  .profile-clubs { position: relative; gap: 10px; padding: 12px; border-color: rgba(245, 184, 58, .6); }
+  .profile-clubs-head { flex-direction: row; align-items: center; gap: 8px; h2 { margin: 0; } }
+  .profile-club-list { flex-direction: row; gap: 8px; overflow-x: auto; scrollbar-width: none; &::-webkit-scrollbar { display: none; } }
+  .profile-club { flex: none; align-items: center; gap: 4px; width: 104px; padding-bottom: 8px; overflow: hidden; border: 1px solid var(--border); border-radius: 14px; background: var(--raised); }
+  .profile-club-art { width: 100%; height: 74px; }
+  .profile-club-name { min-height: 30px; padding: 0 4px; font-size: 12px; line-height: 15px; font-weight: 600; text-align: center; }
+  .profile-member { display: flex; flex-direction: row; align-items: center; gap: 4px; padding: 2px 3px 2px 10px; border-radius: 12px; background: var(--accent); }
+  .profile-member-text { font-size: 12px; line-height: 16px; font-weight: 700; }
+  .profile-social { position: relative; flex-direction: row; align-items: center; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 22px; background: var(--surface); box-shadow: var(--glow-soft); }
+  .social-mark { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 20px; color: #fff; .icon { color: #fff; } }
+  .social-instagram { background: #D62976; }
+  .social-youtube { background: #FF0000; }
+  .profile-social-line { display: block; align-self: stretch; width: 1px; background: var(--border); }
+  .profile-social-text { flex: 1 1 0; flex-direction: row; align-items: center; gap: 8px; min-width: 0; text-align: left; }
+  .profile-actions { position: relative; flex-direction: row; gap: 10px; }
+  .profile-action { flex: 1 1 0; min-height: 54px; border-radius: 27px; }
+  .profile-share { border: 2px solid var(--accent); }
+  .profile-others { position: relative; gap: 10px; }
+  .about-premium { flex-direction: row; align-items: center; gap: 12px; padding: 14px; border: 1.5px solid var(--accent); border-radius: 24px; background: #1F1608; box-shadow: var(--glow-strong); }
+  .about-laurel { display: flex; flex: none; align-items: center; justify-content: center; width: 64px; height: 64px; border: 1.5px solid rgba(245, 184, 58, .5); border-radius: 32px; }
+  .about-premium-title { font-size: 20px; line-height: 26px; font-weight: 700; }
+  .about-renew { min-height: 40px; padding: 0 18px; border-radius: 20px; }
+  .about-group { overflow: hidden; border-radius: 20px; }
+  .about-row { flex-direction: row; align-items: center; gap: 14px; min-height: 72px; padding: 10px 16px; text-align: left; & + .about-row { border-top: 1px solid var(--line); } }
+  .about-logout { flex-direction: row; align-items: center; justify-content: center; gap: 10px; min-height: 56px; border: 1.5px solid #8B5CF6; border-radius: 20px; background: #3B1F66; color: var(--cream); }
+  .achievements { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .achievement { align-items: center; gap: 6px; min-height: 170px; padding: 14px; }
+  .achievement-locked { opacity: .6; box-shadow: none; }
+  .medal { display: flex; align-items: center; justify-content: center; width: 56px; height: 56px; border: 1px solid var(--border); border-radius: 28px; background: var(--raised); }
+  .medal-on { border-color: var(--accentLight); background: var(--accent); box-shadow: var(--glow-soft); }
+  @media (min-width: 1000px) {
+    .profile-hero { padding-left: 0; padding-right: 0; }
+    .appbar-crown-end { display: none; }
+  }
+}
