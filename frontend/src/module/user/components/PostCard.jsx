@@ -4,8 +4,9 @@ import { useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
 import { useApp } from '../context/appContext'
 import { useAction, useFormat, useGoBack, useMemberOnly, useUpdatePost } from '../hooks'
-import { ANIMATED, EMOJI, shareText, video } from '../utils'
+import { ANIMATED, compact, EMOJI, shareText, video } from '../utils'
 import { Pop } from './motion'
+import { Pill, Verified } from './brand'
 import { Avatar, Icon, IconButton, Poster, Press, Row, Status, Txt } from './ui'
 
 // Matches mobile/src/components/PostCard.js, so change both together.
@@ -67,7 +68,7 @@ function Photos({ media }) {
 }
 
 function PostCard({ post, detail, club }) {
-  const { t, pick, user } = useApp()
+  const { t, pick, user, ready } = useApp()
   const { ago } = useFormat()
   const navigate = useNavigate()
   const goBack = useGoBack()
@@ -130,23 +131,36 @@ function PostCard({ post, detail, club }) {
     }
   }
 
+  const countShare = () => api.post(`/posts/${post.id}/shares`)
+    .then(({ share_count }) => updatePost(post.id, () => ({ share_count }))).catch(() => {})
   const share = () => shareText([post.body, post.link_url, 'ALLU BABA'].filter(Boolean).join('\n\n'))
-    .then((copied) => copied && Alert.alert(t('web.copied')))
-    .catch(() => Alert.alert(t('error.generic')))
-  const favourite = author.favourite && pick(author.favourite, 'name')
-  const about = [author.city, favourite].filter(Boolean).join(' · ')
+    .then((copied) => { countShare(); if (copied) Alert.alert(t('web.copied')) })
+    .catch(() => {})
+  const follow = useAction(() => api.put(`/follows/${author.id}`), {
+    refresh: ['/profiles'], onSuccess: ({ status }) => updatePost(post.id, (p) => ({ author: { ...p.author, follow_status: status } })),
+  })
+  const canFollow = ready && !post.is_mine && author.follow_status !== 'accepted'
+  const designation = author.designation && pick(author.designation, 'name')
+  const premiumReactions = (post.top_reactions ?? []).some((type) => type in ANIMATED)
 
   return (
-    <article className="card">
+    <article className={`card${detail ? ' card-detail' : ''}`}>
       <Row className="card-header">
         <Press to={`/u/${author.id}`} className="card-author">
-          <Avatar person={author} size={44} />
+          <span className="avatar-ring"><Avatar person={author} size={46} /></span>
           <span className="flex">
-            <Txt kind="label" color="cream" lines={1}>{author.display_name}</Txt>
+            <Row className="name-row">
+              <Txt kind="label" color="cream" lines={1} className="shrink">{author.display_name}</Txt>
+              {author.verified && <Verified size={16} label={t('post.verified')} />}
+            </Row>
             <Txt kind="small" color="muted" lines={1}>@{author.username} · {ago(post.created_at)}</Txt>
-            {about ? <Txt kind="small" color="accent" lines={1}>{about}</Txt> : null}
+            {designation ? <Txt kind="small" color="accent" lines={1}>{designation}</Txt> : null}
           </span>
         </Press>
+        {canFollow && (
+          <Pill title={t(author.follow_status === 'pending' ? 'home.requested' : 'post.follow')} busy={follow.isPending}
+            onClick={() => author.follow_status !== 'pending' && memberOnly(() => follow.mutate())} />
+        )}
         <IconButton icon="ellipsis-vertical" label={t('post.options')} onClick={openMenu} color="muted" />
       </Row>
 
@@ -162,8 +176,8 @@ function PostCard({ post, detail, club }) {
 
       {post.body ? (
         detail
-          ? <div className="card-body"><Txt className="body-text">{post.body}</Txt></div>
-          : <Press to={`/posts/${post.id}`} className="card-body"><Txt lines={8} className="body-text">{post.body}</Txt></Press>
+          ? <div className="card-body"><Txt className="body-text">{highlight(post.body, (tag) => navigate(`/search?tag=${encodeURIComponent(tag)}`))}</Txt></div>
+          : <Press to={`/posts/${post.id}`} className="card-body"><Txt lines={8} className="body-text">{highlight(post.body, (tag) => navigate(`/search?tag=${encodeURIComponent(tag)}`))}</Txt></Press>
       ) : null}
       {post.link_url && (
         <Press href={post.link_url} className="card-link">
@@ -194,27 +208,48 @@ function PostCard({ post, detail, club }) {
       )}
       <Row className="card-actions">
         <Press className="card-action" label={t('post.react', { n: post.reaction_count })} aria-expanded={choosing} onClick={() => memberOnly(() => setChoosing(!choosing))}>
-          <Pop trigger={post.my_reaction}>{post.my_reaction ? <AnimatedEmoji type={post.my_reaction} size={20} /> : <Icon name="heart" size={22} color="muted" />}</Pop>
-          <Txt kind="small" color="muted">{post.reaction_count}</Txt>
+          <Pop trigger={post.my_reaction}>{post.my_reaction ? <AnimatedEmoji type={post.my_reaction} size={20} /> : <Icon name="heart" size={22} color="heart" />}</Pop>
+          <Txt kind="small" color="cream" className="bold">{compact(post.reaction_count)}</Txt>
+          {premiumReactions && <Icon name="crown" size={14} color="accent" />}
         </Press>
         {detail ? (
           <div className="card-action">
-            <Icon name="message-circle" size={22} color="muted" /><Txt kind="small" color="muted">{post.comment_count}</Txt>
+            <Icon name="message-circle" size={21} color="ink" /><Txt kind="small" color="cream">{compact(post.comment_count)}</Txt>
           </div>
         ) : (
           <Press to={`/posts/${post.id}`} className="card-action" label={t('post.comments', { n: post.comment_count })}>
-            <Icon name="message-circle" size={22} color="muted" /><Txt kind="small" color="muted">{post.comment_count}</Txt>
+            <Icon name="message-circle" size={21} color="ink" /><Txt kind="small" color="cream">{compact(post.comment_count)}</Txt>
           </Press>
         )}
-        <span className="flex" />
         {/* Sharing would copy the text outside ALLU BABA, so posts in clubs can't be shared. */}
-        {!post.club && <IconButton icon="share-2" size={21} color="muted" label={t('common.share')} onClick={share} />}
+        {!post.club && (
+          <Press className="card-action" label={`${t('common.share')}, ${t('post.shares', { n: post.share_count ?? 0 })}`} onClick={share}>
+            <Icon name="forward" size={21} color="ink" /><Txt kind="small" color="cream">{compact(post.share_count ?? 0)}</Txt>
+          </Press>
+        )}
         <Pop trigger={post.saved}>
-          <IconButton icon="bookmark" size={21} color={post.saved ? 'accent' : 'muted'} label={t(post.saved ? 'post.unsave' : 'post.save')} onClick={() => memberOnly(toggleSave)} />
+          <IconButton icon="bookmark" size={21} color={post.saved ? 'accent' : 'ink'} label={t(post.saved ? 'post.unsave' : 'post.save')} onClick={() => memberOnly(toggleSave)} />
         </Pop>
+        <span className="flex" />
+        {post.top_reactions?.length > 0 && (
+          <span className="reaction-summary" role="img" aria-label={t('post.react', { n: post.reaction_count })}>
+            {post.top_reactions.map((type) => <span key={type} className="summary-emoji" aria-hidden="true">{EMOJI[type]}</span>)}
+            <Txt kind="small" color="cream" className="bold">+{compact(post.reaction_count)}</Txt>
+          </span>
+        )}
       </Row>
     </article>
   )
+}
+
+/** Shows hashtags and @names in gold. Hashtags open their posts. They sit inside the post's own link, so they can't be links. */
+function highlight(text, onTag) {
+  return text.split(/([#@][\p{L}\p{M}\p{N}_.]+)/u).map((part, i) => {
+    if (!/^[#@]/.test(part) || part.length < 2) return part
+    if (part[0] === '@') return <span key={i} className="hashtag">{part}</span>
+    const open = (e) => { e.preventDefault(); e.stopPropagation(); onTag(part.slice(1).toLowerCase()) }
+    return <span key={i} className="hashtag press" role="link" tabIndex={0} onClick={open} onKeyDown={(e) => e.key === 'Enter' && open(e)}>{part}</span>
+  })
 }
 
 export default memo(PostCard)

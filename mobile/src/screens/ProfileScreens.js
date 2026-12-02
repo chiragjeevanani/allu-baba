@@ -1,22 +1,18 @@
 import { useNavigation, useRoute } from '@react-navigation/native';
-import React, { useState } from 'react';
+import React from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import { launchImageLibrary } from 'react-native-image-picker';
 import PagedList from '../components/PagedList';
 import PostCard from '../components/PostCard';
 import {
   Avatar,
   Button,
-  Choices,
   Empty,
-  Field,
   Icon,
   Loading,
   MenuItem,
   Page,
   Problem,
   Row,
-  Toggle,
   Txt,
 } from '../components/ui';
 import { useApp } from '../context/AppContext';
@@ -25,12 +21,6 @@ import { Alert } from '../lib/alert';
 import { api } from '../lib/api';
 import { openLink } from '../lib/links';
 import { colors } from '../theme';
-import {
-  SocialFields,
-  StarPicker,
-  useFavouriteOptions,
-  withCurrent,
-} from './AuthScreens';
 import { PersonRow } from './FeedScreens';
 
 const renderPost = ({ item }) => <PostCard post={item} />;
@@ -390,201 +380,7 @@ export function BlockedScreen() {
   );
 }
 
-export function EditProfileScreen() {
-  const { t, user, setUser, languages, pick } = useApp();
-  const navigation = useNavigation();
-  const options = useFavouriteOptions();
-  const categories = useGet('/jobs/categories').data?.items ?? [];
-  const ids = list => list.map(item => item.id);
-  const named = list =>
-    list.map(item => ({ id: item.id, name: pick(item, 'name') }));
-  const [photo, setPhoto] = useState(user.avatar_url);
-  const [form, setForm] = useState({
-    display_name: user.display_name,
-    username: user.username,
-    bio: user.bio,
-    city: user.city,
-    gender: user.gender ?? '',
-    preferred_language: user.preferred_language,
-    interests: user.interests.join(', '),
-    avatar_media_id: user.avatar_media_id,
-    show_city: user.show_city,
-    is_private: user.is_private,
-    celebrity_ids: ids(user.favourite_celebrities),
-    movie_ids: ids(user.favourite_movies),
-    genre_ids: ids(user.favourite_genres),
-    job_category_ids: user.job_category_ids,
-    fan_of_celebrity_id: user.fan_of_celebrity_id ?? '',
-    instagram_url: user.instagram_url ?? '',
-    youtube_url: user.youtube_url ?? '',
-  });
-  const set = key => value =>
-    setForm(current => ({ ...current, [key]: value }));
-
-  const upload = useAction(asset => api.upload(asset, 'avatar'), {
-    onSuccess: media => {
-      set('avatar_media_id')(media.id);
-      setPhoto(media.url);
-    },
-  });
-  async function choosePhoto() {
-    const result = await launchImageLibrary({
-      mediaType: 'photo',
-      maxWidth: 1024,
-      maxHeight: 1024,
-      quality: 0.85,
-    });
-    if (result.errorCode) Alert.alert(t('error.photos'));
-    else if (result.assets?.[0]) upload.mutate(result.assets[0]);
-  }
-  const save = useAction(
-    () =>
-      api.patch('/users/me', {
-        ...form,
-        gender: form.gender || null,
-        fan_of_celebrity_id: form.fan_of_celebrity_id || undefined,
-        interests: form.interests
-          .split(',')
-          .map(x => x.trim())
-          .filter(Boolean)
-          .slice(0, 15),
-      }),
-    {
-      refresh: ['/profiles', '/posts'],
-      onSuccess: updated => {
-        setUser(updated);
-        navigation.goBack();
-      },
-    },
-  );
-
-  return (
-    <Page>
-      <Row>
-        <Avatar
-          person={{ display_name: form.display_name, avatar_url: photo }}
-          size={76}
-        />
-        <View style={s.photoButtons}>
-          <Button
-            kind="secondary"
-            title={t('profile.photo')}
-            busy={upload.isPending}
-            onPress={choosePhoto}
-          />
-          {photo && (
-            <Button
-              kind="secondary"
-              title={t('common.remove')}
-              onPress={() => {
-                set('avatar_media_id')(null);
-                setPhoto(null);
-              }}
-            />
-          )}
-        </View>
-      </Row>
-      <Field
-        label={t('profile.name')}
-        value={form.display_name}
-        onChangeText={set('display_name')}
-        maxLength={60}
-      />
-      <Field
-        label={t('profile.username')}
-        value={form.username}
-        onChangeText={set('username')}
-        autoCapitalize="none"
-        autoCorrect={false}
-        maxLength={30}
-      />
-      <Field
-        label={t('profile.bio')}
-        value={form.bio}
-        onChangeText={set('bio')}
-        multiline
-        maxLength={300}
-      />
-      <Field
-        label={t('profile.city')}
-        value={form.city}
-        onChangeText={set('city')}
-        maxLength={80}
-      />
-      <Toggle
-        label={t('profile.showCity')}
-        value={form.show_city}
-        onChange={set('show_city')}
-      />
-      <Toggle
-        label={t('profile.makePrivate')}
-        hint={t('profile.makePrivateHint')}
-        value={form.is_private}
-        onChange={set('is_private')}
-      />
-      <Choices
-        label={t('profile.language')}
-        options={languages.map(l => ({ id: l.code, name: l.native_name }))}
-        value={form.preferred_language}
-        onChange={set('preferred_language')}
-      />
-      <Choices
-        optional
-        label={`${t('profile.gender')} (${t('common.optional')})`}
-        options={['female', 'male', 'other', 'undisclosed'].map(id => ({
-          id,
-          name: t(`gender.${id}`),
-        }))}
-        value={form.gender}
-        onChange={set('gender')}
-      />
-      <StarPicker
-        value={form.fan_of_celebrity_id}
-        onChange={set('fan_of_celebrity_id')}
-      />
-      <SocialFields form={form} set={set} />
-      <Choices
-        label={t('profile.stars')}
-        options={withCurrent(
-          options.celebrities,
-          named(user.favourite_celebrities),
-        )}
-        value={form.celebrity_ids}
-        onChange={set('celebrity_ids')}
-      />
-      <Choices
-        label={t('profile.movies')}
-        options={withCurrent(options.movies, named(user.favourite_movies))}
-        value={form.movie_ids}
-        onChange={set('movie_ids')}
-      />
-      <Choices
-        label={t('profile.genres')}
-        options={withCurrent(options.genres, named(user.favourite_genres))}
-        value={form.genre_ids}
-        onChange={set('genre_ids')}
-      />
-      <Field
-        label={t('profile.interests')}
-        value={form.interests}
-        onChangeText={set('interests')}
-        hint={t('profile.interestsHint')}
-      />
-      <Choices
-        label={t('profile.jobAlerts')}
-        options={named(categories)}
-        value={form.job_category_ids}
-        onChange={set('job_category_ids')}
-      />
-      <Button
-        title={t('common.save')}
-        busy={save.isPending}
-        disabled={upload.isPending || form.display_name.trim().length < 2}
-        onPress={() => save.mutate()}
-      />
-    </Page>
-  );
-}
+export { EditProfileScreen } from './ProfileForm';
 
 const s = StyleSheet.create({
   flex: { flex: 1 },

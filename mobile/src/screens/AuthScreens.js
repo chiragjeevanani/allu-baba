@@ -11,8 +11,6 @@ import {
   Notice,
   Page,
   Row,
-  Section,
-  Toggle,
   Txt,
 } from '../components/ui';
 import { useApp } from '../context/AppContext';
@@ -249,110 +247,6 @@ export function SocialFields({ form, set }) {
         hint={t('common.optional')}
       />
     </>
-  );
-}
-
-export function OnboardingScreen() {
-  const { t, language, setUser, signOut } = useApp();
-  const navigation = useNavigation();
-  const errorText = useErrorText();
-  const [form, setForm] = useState({
-    display_name: '',
-    gender: '',
-    fan_of_celebrity_id: '',
-    instagram_url: '',
-    youtube_url: '',
-    referral_code: '',
-    terms: false,
-  });
-  const set = key => value =>
-    setForm(current => ({ ...current, [key]: value }));
-
-  const save = useAction(
-    () => {
-      const { terms, referral_code: code, ...rest } = form;
-      return api.post('/users/me/onboarding', {
-        ...rest,
-        preferred_language: language,
-        accept_terms: terms,
-        ...(code.trim() && { referral_code: code.trim() }),
-      });
-    },
-    { quiet: true, onSuccess: setUser },
-  );
-  const leave = useAction(() => signOut());
-
-  return (
-    <Page>
-      <Txt kind="title" accessibilityRole="header">
-        {t('onboarding.title')}
-      </Txt>
-      <Txt color={colors.muted}>{t('onboarding.intro')}</Txt>
-      <LanguageChoice label={t('profile.language')} />
-      <Field
-        label={t('profile.name')}
-        value={form.display_name}
-        onChangeText={set('display_name')}
-        maxLength={60}
-        autoComplete="name"
-      />
-      <Choices
-        label={t('profile.gender')}
-        options={GENDERS.map(id => ({ id, name: t(`gender.${id}`) }))}
-        value={form.gender}
-        onChange={set('gender')}
-      />
-      <StarPicker
-        value={form.fan_of_celebrity_id}
-        onChange={set('fan_of_celebrity_id')}
-      />
-      <SocialFields form={form} set={set} />
-      <Field
-        label={t('onboarding.referral')}
-        value={form.referral_code}
-        onChangeText={set('referral_code')}
-        autoCapitalize="characters"
-        maxLength={20}
-        hint={t('common.optional')}
-      />
-      <Section>
-        <Row style={s.wrap}>
-          <Button
-            kind="secondary"
-            title={t('legal.terms')}
-            onPress={() => navigation.navigate('Legal', { slug: 'terms' })}
-          />
-          <Button
-            kind="secondary"
-            title={t('legal.privacy')}
-            onPress={() => navigation.navigate('Legal', { slug: 'privacy' })}
-          />
-        </Row>
-        <Toggle
-          label={t('onboarding.accept')}
-          value={form.terms}
-          onChange={set('terms')}
-        />
-      </Section>
-      {save.error && <Notice bad>{errorText(save.error)}</Notice>}
-      <Button
-        title={t('onboarding.finish')}
-        busy={save.isPending}
-        disabled={
-          !form.terms ||
-          !form.gender ||
-          !form.fan_of_celebrity_id ||
-          form.display_name.trim().length < 2
-        }
-        onPress={() => save.mutate()}
-      />
-      <Button
-        kind="secondary"
-        title={t('settings.signOut')}
-        busy={leave.isPending}
-        onPress={() => leave.mutate()}
-      />
-    </Page>
   );
 }
 

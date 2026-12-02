@@ -27,7 +27,7 @@ export default function PagedList({ result, renderItem, header, empty, emptyActi
   else {
     body = (
       <div className={['items', gap && 'items-gap', grid && 'items-grid', itemsClass].filter(Boolean).join(' ')}>
-        {items.map((item) => <div key={item.id} className="item-cell">{renderItem(item)}</div>)}
+        {items.map((item, index) => <div key={item.id} className="item-cell">{renderItem(item, index)}</div>)}
       </div>
     )
   }

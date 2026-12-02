@@ -1,10 +1,11 @@
 // @ts-nocheck
 /**
- * Checks that every text key the app uses exists in English and Telugu.
+ * Checks that every text key the app uses exists in English, Telugu and Hindi.
  * @format
  */
 import fs from 'fs';
 import path from 'path';
+import { hindi } from '../src/i18n/hindi';
 import { strings } from '../src/i18n/strings';
 
 const files = fs
@@ -56,9 +57,23 @@ test('every key built while the app runs has text', () => {
 
 test('both languages have text and use the same values', () => {
   const values = text => [...text.matchAll(/\{(\w+)\}/g)].map(match => match[1]).sort();
+  // The end of a sentence that Telugu and Hindi need but English doesn't.
+  const emptyInEnglish = ['reg.agreeEnd'];
   for (const [key, [english, telugu]] of Object.entries(strings)) {
-    expect([key, Boolean(english && telugu)]).toEqual([key, true]);
+    expect([key, Boolean((english || emptyInEnglish.includes(key)) && telugu)]).toEqual([key, true]);
     expect([key, values(telugu)]).toEqual([key, values(english)]);
-    if (!['news.ott'].includes(key)) expect([key, /[ఀ-౿]/.test(telugu)]).toEqual([key, true]);
+    if (!['news.ott', 'reg.chosen'].includes(key)) expect([key, /[ఀ-౿]/.test(telugu)]).toEqual([key, true]);
+  }
+});
+
+test('Hindi has text for every key, with the same values', () => {
+  const values = text => [...text.matchAll(/\{(\w+)\}/g)].map(match => match[1]).sort();
+  // Brand names stay in Latin letters.
+  const brands = ['profile.instagram', 'profile.youtube', 'watch.youtube', 'news.ott'];
+  for (const [key, [english]] of Object.entries(strings)) {
+    expect([key, typeof hindi[key]]).toEqual([key, 'string']);
+    expect([key, values(hindi[key])]).toEqual([key, values(english)]);
+    const words = english.replace(/\{\w+\}/g, '').trim();
+    if (/[a-z]/i.test(words) && !brands.includes(key)) expect([key, /[ऀ-ॿ]/.test(hindi[key])]).toEqual([key, true]);
   }
 });

@@ -83,7 +83,8 @@ describe('AC 2: profiles and favourites', () => {
     await api.post('/users/me/onboarding', { display_name: 'Ravi', preferred_language: 'te', accept_terms: true, gender: 'male', fan_of_celebrity_id: star.id }, 200)
     const another = await addCelebrity('Test Star')
     const me = (await api.patch('/users/me', { city: 'Hyderabad', username: 'ravi.fan', celebrity_ids: [another.id] }, 200)).body
-    assert.equal(me.favourite_celebrities[0].name, 'Test Star')
+    // The star they're the biggest fan of stays a favourite.
+    assert.deepEqual(me.favourite_celebrities.map((x) => x.name), ['Signup Star', 'Test Star'])
     assert.ok(me.terms_version !== null)
     const profile = (await guest.get('/profiles/ravi.fan', 200)).body
     assert.equal(profile.city, 'Hyderabad')
@@ -584,7 +585,7 @@ describe('AC 15: reports, appeals, roles and audit', () => {
     const boot = (await guest.get('/app/bootstrap', 200)).body
     assert.equal(boot.settings.fotd_cancel_cutoff_hours, 24)
     assert.equal(boot.settings.blocked_words, undefined)
-    assert.deepEqual(boot.languages.map((l) => l.code), ['te', 'en'])
+    assert.deepEqual(boot.languages.map((l) => l.code), ['te', 'en', 'hi'])
     assert.equal((await guest.get('/app/legal/terms?language=hi', 200)).body.language, 'en')
   })
   test('anyone can send a takedown request', async () => {

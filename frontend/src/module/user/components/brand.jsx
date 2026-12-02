@@ -1,0 +1,44 @@
+import { Icon, Press, Spinner, Txt } from './ui'
+
+// The black and gold look from the client's designs. Matches mobile/src/components/brand.js.
+
+/** "Allu Baba" in gold script, with a crown, as in the client's designs. */
+export function Logo({ size = 40, tagline }) {
+  return (
+    <div className="logo" role="img" aria-label="Allu Baba">
+      <Icon name="crown" size={size * 0.62} color="accent" />
+      <span className="script" style={{ fontSize: size, lineHeight: `${size * 1.15}px` }}>Allu</span>
+      <span className="script logo-second" style={{ fontSize: size, lineHeight: `${size * 1.15}px`, marginLeft: size * 0.7 }}>Baba</span>
+      {tagline ? <span className="script logo-tagline" style={{ fontSize: size * 0.3 }}>{tagline}</span> : null}
+    </div>
+  )
+}
+
+/** Gold script for short lines such as "Be a part of Allu Baba!". */
+export const Script = ({ children, size = 20, className = '' }) => (
+  <span className={`script ${className}`} style={{ fontSize: size, lineHeight: `${size * 1.3}px` }}>{children}</span>
+)
+
+/** The gold seal next to the names of verified fans. */
+export const Verified = ({ size = 16, label }) => (
+  <span className="seal" role="img" aria-label={label} style={{ width: size, height: size }}>
+    <Icon name="check" size={size * 0.68} color="onAccent" />
+  </span>
+)
+
+/** A small rounded button, such as Follow, Join or Following. on fills it with gold. */
+export function Pill({ title, icon, on, busy, label, small, className = '', ...props }) {
+  return (
+    <Press {...props} disabled={busy} aria-busy={busy || undefined} label={label} className={`pill-button${on ? ' pill-on' : ''} ${className}`}>
+      {busy ? <Spinner /> : (
+        <>
+          {icon && <Icon name={icon} size={14} />}
+          <Txt kind="small" lines={1} className={`pill-text${small ? ' pill-small' : ''}`}>{title}</Txt>
+        </>
+      )}
+    </Press>
+  )
+}
+
+/** A dark card with a thin gold edge and a soft gold glow. */
+export const GoldCard = ({ className = '', children, ...props }) => <div {...props} className={`gold-card ${className}`}>{children}</div>

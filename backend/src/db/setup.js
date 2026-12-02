@@ -112,6 +112,11 @@ const INDEXES = [
   ['youtube_shortcuts', { sort_order: 1 }],
   ['live_links', { kind: 1, sort_order: 1 }],
   ['banners', { sort_order: 1 }],
+  ['designations', { key: 1 }, { unique: true, partialFilterExpression: isText('key') }],
+  ['designations', { sort_order: 1 }],
+  ['migrations', { key: 1 }, { unique: true }],
+  ['user_profiles', { designation_id: 1 }],
+  ['post_shares', { post_id: 1, user_id: 1 }, { unique: true }],
   ['points_rewards', { cost: 1 }],
   ['tv_programmes', { channel_id: 1 }],
   ['grievances', { status: 1, created_at: -1 }],
@@ -123,7 +128,7 @@ const REFERENCE = [
   ['languages', ['code'], [
     { code: 'te', name: 'Telugu', native_name: 'తెలుగు', ui_enabled: true, sort_order: 1 },
     { code: 'en', name: 'English', native_name: 'English', ui_enabled: true, sort_order: 2 },
-    { code: 'hi', name: 'Hindi', native_name: 'हिन्दी', ui_enabled: false, sort_order: 3 },
+    { code: 'hi', name: 'Hindi', native_name: 'हिन्दी', ui_enabled: true, sort_order: 3 },
     { code: 'ta', name: 'Tamil', native_name: 'தமிழ்', ui_enabled: false, sort_order: 4 },
     { code: 'ml', name: 'Malayalam', native_name: 'മലയാളം', ui_enabled: false, sort_order: 5 },
     { code: 'kn', name: 'Kannada', native_name: 'ಕನ್ನಡ', ui_enabled: false, sort_order: 6 },
@@ -154,7 +159,14 @@ const REFERENCE = [
   ['subscription_plans', ['key'], [
     { key: 'regular', name: 'Regular', name_te: 'రెగ్యులర్', price: 9900, validity_days: 30, sort_order: 1, can_hide_club_posts: false },
     { key: 'super', name: 'Super', name_te: 'సూపర్', price: 19900, validity_days: 30, sort_order: 2, can_hide_club_posts: true },
-  ].map((p) => ({ benefits: [], benefits_te: [], fotd_discount_percent: 0, terms: '', is_active: false, can_post_in_clubs: true, animated_reactions: true, ...p }))],
+  ].map((p) => ({ benefits: [], benefits_te: [], fotd_discount_percent: 0, terms: '', is_active: false, can_post_in_clubs: true, animated_reactions: true, verified_badge: true, ...p }))],
+  // What members call themselves, chosen when they sign up. Admins can add and remove these. Some are only for members with a plan.
+  ['designations', ['key'], [
+    ['fan', 'Fan', 'అభిమాని', 'प्रशंसक', false], ['fan_area_president', 'Fan Area President', 'ఫ్యాన్ ఏరియా ప్రెసిడెంట్', 'फ़ैन एरिया प्रेसिडेंट', true],
+    ['fan_club_president', 'Fan Club President', 'ఫ్యాన్ క్లబ్ ప్రెసిడెంట్', 'फ़ैन क्लब प्रेसिडेंट', true], ['fan_club_leader', 'Fan Club Leader', 'ఫ్యాన్ క్లబ్ లీడర్', 'फ़ैन क्लब लीडर', true],
+    ['actor', 'Actor', 'నటుడు', 'अभिनेता', false], ['director', 'Director', 'దర్శకుడు', 'निर्देशक', false],
+    ['youtuber', 'YouTuber', 'యూట్యూబర్', 'यूट्यूबर', false], ['reels_maker', 'Reels Maker', 'రీల్స్ మేకర్', 'रील्स मेकर', false],
+  ].map(([key, name, name_te, name_hi, subscribers_only], i) => ({ key, name, name_te, name_hi, subscribers_only, sort_order: i + 1, is_active: true }))],
   ['points_rules', ['key'], [
     { key: 'profile_completed', description: 'Complete your profile', description_te: 'మీ ప్రొఫైల్ పూర్తి చేయండి', daily_limit: 1 },
     { key: 'post_published', description: 'Publish a post', description_te: 'పోస్ట్ ప్రచురించండి', daily_limit: 3 },
@@ -187,12 +199,24 @@ const REFERENCE = [
 
 const COLLECTIONS = [...new Set([...INDEXES.map(([name]) => name), ...REFERENCE.map(([name]) => name)])]
 
+// Changes to data that already exists, as [name, collection, filter, update]. Each runs once per database,
+// recorded in "migrations", so an admin's later change is never undone by a deploy.
+const UPDATES = [
+  ['2026-12-02-hindi', 'languages', { code: 'hi' }, { $set: { ui_enabled: true } }],
+  ['2026-12-02-verified-badge', 'subscription_plans', { verified_badge: { $exists: false } }, { $set: { verified_badge: true } }],
+]
+
 export async function setup() {
   await connect()
   for (const name of COLLECTIONS) await db.col(name).createIndex({ id: 1 }, { unique: true, partialFilterExpression: has('id') })
   for (const [name, keys, options = {}] of INDEXES) await db.col(name).createIndex(keys, options)
   for (const [name, keyFields, rows] of REFERENCE) {
     for (const row of rows) await db.insertIfNew(name, Object.fromEntries(keyFields.map((k) => [k, row[k]])), row)
+  }
+  for (const [key, name, filter, update] of UPDATES) {
+    if (await db.exists('migrations', { key })) continue
+    await db.updateMany(name, filter, update)
+    await db.insert('migrations', { key })
   }
 }
 

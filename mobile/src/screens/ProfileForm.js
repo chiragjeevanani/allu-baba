@@ -1,0 +1,777 @@
+import { useNavigation } from '@react-navigation/native';
+import React, { useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Image,
+  KeyboardAvoidingView,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  View,
+} from 'react-native';
+import { launchCamera, launchImageLibrary } from 'react-native-image-picker';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Script } from '../components/brand';
+import { PopIn, Pressy } from '../components/motion';
+import {
+  Avatar,
+  Button,
+  GoldFill,
+  Icon,
+  IconButton,
+  Notice,
+  Toggle,
+  Txt,
+} from '../components/ui';
+import { useApp } from '../context/AppContext';
+import { useAction, useErrorText, useGet } from '../hooks';
+import { Alert } from '../lib/alert';
+import { api } from '../lib/api';
+import { colors, glow } from '../theme';
+import { withCurrent } from './AuthScreens';
+
+// The registration form the client sent on 2 Dec 2026. Editing a profile uses the same form.
+// Matches module/user/pages/ProfileForm.jsx on the website, so change both together.
+
+const SITES = {
+  instagram: { base: 'https://www.instagram.com/', domain: 'instagram.com' },
+  youtube: { base: 'https://www.youtube.com/@', domain: 'youtube.com' },
+};
+
+/** Members can type their Instagram or YouTube name, or paste a link. Both are saved as a link. */
+export function socialUrl(value, site) {
+  const text = (value ?? '').trim();
+  if (!text) return '';
+  if (/^https?:\/\//i.test(text)) return text.replace(/^http:/i, 'https:');
+  const name = text
+    .replace(/^(www\.|m\.)?(instagram|youtube)\.com\/?/i, '')
+    .replace(/\/?(www\.)?(instagram|youtube)\.com\/?$/i, '')
+    .replace(/^@/, '')
+    .replace(/\/+$/, '');
+  return name ? SITES[site].base + name : '';
+}
+/** The name part of a saved link, to show in the form. */
+export const handleOf = url =>
+  (url ?? '').replace(/^https:\/\/(www\.|m\.)?(instagram|youtube)\.com\/@?/i, '');
+
+const GENDERS = [
+  ['male', 'mars'],
+  ['female', 'venus'],
+  ['other', 'user-round'],
+];
+
+/** One line of the form: an icon, a label, and the value on the right. */
+function FormRow({ icon, badge, label, hint, children, onPress, style }) {
+  const Box = onPress ? Pressy : View;
+  return (
+    <Box
+      {...(onPress && {
+        accessibilityRole: 'button',
+        accessibilityLabel: label,
+        onPress,
+        scaleTo: 0.98,
+      })}
+      style={[s.row, style]}
+    >
+      <View style={s.rowIcon}>
+        {badge ?? <Icon name={icon} size={19} color={colors.accent} />}
+      </View>
+      <View style={s.rowLabel}>
+        <Txt kind="small" color={colors.ink} numberOfLines={2}>
+          {label}
+        </Txt>
+        {hint ? (
+          <Txt style={s.rowHint} color={colors.muted} numberOfLines={3}>
+            {hint}
+          </Txt>
+        ) : null}
+      </View>
+      <View style={s.rowValue}>{children}</View>
+    </Box>
+  );
+}
+
+function RowInput(props) {
+  return (
+    <TextInput
+      placeholderTextColor={colors.muted}
+      cursorColor={colors.accent}
+      selectionColor={colors.accent}
+      style={s.rowInput}
+      {...props}
+    />
+  );
+}
+
+/** The value of a dropdown row, with its arrow. */
+function Chosen({ text }) {
+  return (
+    <View style={s.chosen}>
+      <Txt color={text ? colors.cream : colors.muted} numberOfLines={1} style={s.flex}>
+        {text}
+      </Txt>
+      <Icon name="chevron-down" size={18} color={colors.accent} />
+    </View>
+  );
+}
+
+/** A list that rises from the bottom, for one choice or several. Locked options lead to the membership plans. */
+function ChoiceSheet({ title, options, value, onChange, onClose, onLocked }) {
+  const { t } = useApp();
+  const insets = useSafeAreaInsets();
+  const many = Array.isArray(value);
+  return (
+    <Modal transparent animationType="slide" onRequestClose={onClose} visible>
+      <Pressable style={s.sheetShade} onPress={onClose} accessibilityLabel={t('common.close')} />
+      <View style={[s.sheet, { paddingBottom: insets.bottom + 12 }]}>
+        <View style={s.sheetHandle} />
+        <Txt kind="heading" style={s.sheetTitle}>
+          {title}
+        </Txt>
+        <ScrollView style={s.sheetList}>
+          {options.map(option => {
+            const on = many ? value.includes(option.id) : value === option.id;
+            const press = () => {
+              if (option.locked) return onLocked();
+              if (!many) {
+                onChange(option.id);
+                return onClose();
+              }
+              return onChange(on ? value.filter(v => v !== option.id) : [...value, option.id]);
+            };
+            return (
+              <Pressy
+                key={option.id}
+                accessibilityRole={many ? 'checkbox' : 'radio'}
+                accessibilityState={many ? { checked: on } : { selected: on }}
+                onPress={press}
+                scaleTo={0.98}
+                style={[s.option, on && s.optionOn]}
+              >
+                <Txt color={option.locked ? colors.muted : colors.cream} style={s.flex}>
+                  {option.name}
+                </Txt>
+                {option.locked ? (
+                  <View style={s.planOnly}>
+                    <Icon name="crown" size={14} color={colors.accent} />
+                    <Txt kind="small" color={colors.accent}>
+                      {t('reg.planOnly')}
+                    </Txt>
+                  </View>
+                ) : (
+                  on && <Icon name="check" size={20} color={colors.accent} />
+                )}
+              </Pressy>
+            );
+          })}
+        </ScrollView>
+        {many && <Button title={t('common.save')} onPress={onClose} />}
+      </View>
+    </Modal>
+  );
+}
+
+/** Small chips that scroll sideways, for favourite directors, movies and genres. */
+function ChipRow({ options, value, onChange }) {
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chips}>
+      {options.map(option => {
+        const on = value.includes(option.id);
+        return (
+          <Pressy
+            key={option.id}
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: on }}
+            onPress={() => onChange(on ? value.filter(v => v !== option.id) : [...value, option.id])}
+            scaleTo={0.92}
+            style={[s.chip, on && s.chipOn]}
+          >
+            {on && <GoldFill />}
+            <Txt style={s.chipText} color={on ? colors.onAccent : colors.ink} numberOfLines={1}>
+              {option.name}
+            </Txt>
+          </Pressy>
+        );
+      })}
+    </ScrollView>
+  );
+}
+
+/** Round photos of the stars with an official fan club. The chosen one glows. */
+function StarStrip({ value, onChange }) {
+  const { pick, t } = useApp();
+  const stars = useGet('/celebrities?fan_club=true&limit=50').data?.items ?? [];
+  const scroller = useRef(null);
+  const offset = useRef(0);
+  return (
+    <View style={s.stars}>
+      <ScrollView
+        ref={scroller}
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        onScroll={e => {
+          offset.current = e.nativeEvent.contentOffset.x;
+        }}
+        scrollEventThrottle={64}
+        contentContainerStyle={s.starList}
+      >
+        {stars.map(star => {
+          const on = value === star.id;
+          return (
+            <Pressy
+              key={star.id}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: on }}
+              onPress={() => onChange(star.id)}
+              style={s.star}
+            >
+              <View style={[s.starRing, on && s.starOn]}>
+                <Avatar person={{ display_name: pick(star, 'name'), avatar_url: star.photo_url }} size={58} />
+                {on && (
+                  <PopIn from={0.2} style={s.starCheck}>
+                    <Icon name="check" size={12} color={colors.onAccent} />
+                  </PopIn>
+                )}
+              </View>
+              <Txt style={s.starName} color={on ? colors.accent : colors.ink} numberOfLines={2}>
+                {pick(star, 'name')}
+              </Txt>
+            </Pressy>
+          );
+        })}
+      </ScrollView>
+      <Pressy
+        accessibilityRole="button"
+        accessibilityLabel={t('reg.moreStars')}
+        onPress={() => scroller.current?.scrollTo({ x: offset.current + 200, animated: true })}
+        style={s.more}
+      >
+        <Icon name="chevron-right" size={18} color={colors.cream} />
+      </Pressy>
+    </View>
+  );
+}
+
+/** The Instagram and YouTube marks, drawn so no brand icon set is needed. */
+const Instagram = () => (
+  <View style={s.instagram}>
+    <Icon name="camera" size={13} color="#fff" />
+  </View>
+);
+const YouTube = () => (
+  <View style={s.youtube}>
+    <Icon name="play" size={11} color="#fff" />
+  </View>
+);
+
+export function ProfileForm({ mode }) {
+  const register = mode === 'register';
+  const { t, user, language, setLanguage, languages, setUser, signOut, pick } = useApp();
+  const navigation = useNavigation();
+  const errorText = useErrorText();
+  const insets = useSafeAreaInsets();
+  const designations = useGet('/designations').data?.items ?? [];
+  const directors = useGet('/celebrities?profession=director&limit=50').data?.items ?? [];
+  const movies = useGet('/movies?limit=50').data?.items ?? [];
+  const genres = useGet('/genres').data?.items ?? [];
+  const categories = useGet('/jobs/categories').data?.items ?? [];
+  const named = (list, field = 'name') => list.map(item => ({ id: item.id, name: pick(item, field) }));
+  const ids = list => (list ?? []).map(item => item.id);
+  const subscribed = Boolean(user.subscription);
+  const [sheet, setSheet] = useState(null);
+  const [photo, setPhoto] = useState(user.avatar_url);
+  const [form, setForm] = useState(() => ({
+    display_name: register ? '' : user.display_name,
+    username: register ? '' : user.username,
+    designation_id: user.designation_id ?? '',
+    city: user.city ?? '',
+    show_city: user.show_city ?? true,
+    is_private: user.is_private ?? false,
+    gender: ['male', 'female', 'other'].includes(user.gender) ? user.gender : '',
+    fan_of_celebrity_id: user.fan_of_celebrity_id ?? '',
+    instagram: handleOf(user.instagram_url),
+    youtube: handleOf(user.youtube_url),
+    director_ids: ids(user.favourite_celebrities),
+    movie_ids: ids(user.favourite_movies),
+    genre_ids: ids(user.favourite_genres),
+    job_category_ids: user.job_category_ids ?? [],
+    interests: (user.interests ?? []).join(', '),
+    bio: user.bio ?? '',
+    referral_code: '',
+    avatar_media_id: user.avatar_media_id ?? null,
+  }));
+  const set = key => value => setForm(current => ({ ...current, [key]: value }));
+
+  // New members start as a Fan.
+  const designationId =
+    form.designation_id || (register ? designations.find(d => !d.subscribers_only)?.id ?? '' : '');
+
+  const upload = useAction(asset => api.upload(asset, 'avatar'), {
+    onSuccess: media => {
+      set('avatar_media_id')(media.id);
+      setPhoto(media.url);
+    },
+  });
+  async function choosePhoto(camera) {
+    const options = { mediaType: 'photo', maxWidth: 1024, maxHeight: 1024, quality: 0.85, cameraType: 'front', saveToPhotos: false };
+    const result = await (camera ? launchCamera(options) : launchImageLibrary(options));
+    if (result.didCancel) return;
+    if (result.errorCode) Alert.alert(t(camera ? 'error.camera' : 'error.photos'));
+    else if (result.assets?.[0]) upload.mutate(result.assets[0]);
+  }
+
+  const directorIds = ids(directors);
+  const save = useAction(
+    () => {
+      // Stars followed elsewhere in the app stay favourites. Only the directors shown here change.
+      const others = ids(user.favourite_celebrities).filter(id => !directorIds.includes(id));
+      const body = {
+        display_name: form.display_name,
+        username: form.username,
+        designation_id: designationId || null,
+        city: form.city,
+        show_city: form.show_city,
+        is_private: form.is_private,
+        preferred_language: language,
+        gender: form.gender,
+        fan_of_celebrity_id: form.fan_of_celebrity_id,
+        instagram_url: socialUrl(form.instagram, 'instagram'),
+        youtube_url: socialUrl(form.youtube, 'youtube'),
+        celebrity_ids: [...others, ...form.director_ids.filter(id => directorIds.includes(id))],
+        movie_ids: form.movie_ids,
+        genre_ids: form.genre_ids,
+        job_category_ids: form.job_category_ids,
+        interests: form.interests.split(',').map(x => x.trim()).filter(Boolean).slice(0, 15),
+        avatar_media_id: form.avatar_media_id,
+      };
+      if (!register) return api.patch('/users/me', { ...body, bio: form.bio });
+      const code = form.referral_code.trim();
+      return api.post('/users/me/onboarding', { ...body, accept_terms: true, ...(code && { referral_code: code }) });
+    },
+    {
+      quiet: true,
+      refresh: ['/profiles', '/posts'],
+      onSuccess: updated => {
+        setUser(updated);
+        if (!register) navigation.goBack();
+      },
+    },
+  );
+  const leave = useAction(() => signOut());
+  const complete =
+    form.display_name.trim().length >= 2 && form.username.trim().length >= 3 && form.gender && form.fan_of_celebrity_id;
+
+  const designation = designations.find(d => d.id === designationId);
+  const designationOptions = designations.map(d => ({
+    id: d.id,
+    name: pick(d, 'name'),
+    locked: d.subscribers_only && !subscribed && d.id !== user.designation_id,
+  }));
+  const languageName = languages.find(l => l.code === language)?.native_name;
+  const jobNames = named(categories).filter(c => form.job_category_ids.includes(c.id)).map(c => c.name);
+  // Plans can only be bought after signing up.
+  const lockedHint = () =>
+    Alert.alert(t('reg.planOnly'), t('reg.planOnlyHint'), [
+      { text: t('common.close'), style: 'cancel' },
+      ...(register ? [] : [{ text: t('membership.see'), onPress: () => navigation.navigate('Membership') }]),
+    ]);
+
+  return (
+    <KeyboardAvoidingView behavior="padding" style={s.page}>
+      {register && (
+        <View style={[s.header, { paddingTop: insets.top + 6 }]}>
+          <IconButton
+            icon="chevron-left"
+            size={26}
+            color={colors.cream}
+            label={t('settings.signOut')}
+            onPress={() => leave.mutate()}
+          />
+          <Txt kind="label" color={colors.cream} style={s.headerTitle} accessibilityRole="header">
+            {t('reg.title')}
+          </Txt>
+          <Script size={15} style={s.tagline}>
+            {t('reg.tagline')}
+          </Script>
+        </View>
+      )}
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={[s.content, { paddingBottom: insets.bottom + 28 }]}
+      >
+        <View style={s.photoRow}>
+          <Pressy
+            accessibilityRole="button"
+            accessibilityLabel={t('reg.choosePhoto')}
+            onPress={() => choosePhoto(false)}
+            style={s.photo}
+          >
+            {photo ? (
+              <Image source={{ uri: photo }} style={s.photoImage} />
+            ) : (
+              <View style={s.photoEmpty}>
+                <Icon name="camera" size={30} color={colors.cream} />
+                <Txt kind="small" color={colors.cream}>
+                  {t('reg.choosePhoto')}
+                </Txt>
+              </View>
+            )}
+            {upload.isPending && (
+              <View style={s.photoBusy}>
+                <ActivityIndicator color={colors.accent} />
+              </View>
+            )}
+          </Pressy>
+          <View style={s.photoSide}>
+            <Txt kind="small" color={colors.muted}>
+              {t('reg.photoHint')}
+            </Txt>
+            <View style={s.photoButtons}>
+              <Pressy accessibilityRole="button" onPress={() => choosePhoto(true)} style={s.photoButton}>
+                <Icon name="camera" size={17} color={colors.cream} />
+                <Txt kind="small" color={colors.cream} style={s.strong}>
+                  {t('reg.camera')}
+                </Txt>
+              </Pressy>
+              <Pressy accessibilityRole="button" onPress={() => choosePhoto(false)} style={s.photoButton}>
+                <Icon name="image" size={17} color={colors.cream} />
+                <Txt kind="small" color={colors.cream} style={s.strong}>
+                  {t('reg.gallery')}
+                </Txt>
+              </Pressy>
+            </View>
+          </View>
+        </View>
+
+        <FormRow icon="phone" label={t('reg.phone')}>
+          <View style={s.chosen}>
+            <Txt color={colors.cream} style={s.flex}>
+              {user.phone?.replace(/^\+91/, '')}
+            </Txt>
+            <View accessible accessibilityLabel={t('reg.verified')}>
+              <Icon name="circle-check" size={20} color={colors.good} />
+            </View>
+          </View>
+        </FormRow>
+        <FormRow icon="user" label={t('reg.name')}>
+          <RowInput value={form.display_name} onChangeText={set('display_name')} maxLength={60} autoComplete="name" accessibilityLabel={t('reg.name')} />
+        </FormRow>
+        <FormRow icon="star" label={t('reg.displayName')}>
+          <RowInput
+            value={form.username}
+            onChangeText={v => set('username')(v.replace(/\s/g, ''))}
+            maxLength={30}
+            autoCapitalize="none"
+            autoCorrect={false}
+            placeholder={t('reg.displayNameHint')}
+            accessibilityLabel={t('reg.displayName')}
+          />
+        </FormRow>
+        <FormRow icon="briefcase-business" label={t('reg.designation')} onPress={() => setSheet('designation')}>
+          <Chosen text={designation ? pick(designation, 'name') : t('reg.choose')} />
+        </FormRow>
+        <FormRow icon="map-pin" label={t('reg.city')}>
+          <RowInput value={form.city} onChangeText={set('city')} maxLength={80} accessibilityLabel={t('reg.city')} />
+        </FormRow>
+        <FormRow icon="map-pin" label={t('reg.showCity')} hint={t('reg.showCityHint')} style={s.toggleRow}>
+          <Toggle label={t('reg.showCity')} value={form.show_city} onChange={set('show_city')} bare />
+        </FormRow>
+        <FormRow icon="lock" label={t('reg.private')} hint={t('reg.privateHint')} style={s.toggleRow}>
+          <Toggle label={t('reg.private')} value={form.is_private} onChange={set('is_private')} bare />
+        </FormRow>
+        <FormRow icon="globe" label={t('reg.language')} onPress={() => setSheet('language')}>
+          <Chosen text={languageName} />
+        </FormRow>
+        <FormRow icon="venus-and-mars" label={t('reg.gender')} style={s.genderRow}>
+          <View style={s.genders}>
+            {GENDERS.map(([id, icon]) => {
+              const on = form.gender === id;
+              return (
+                <Pressy
+                  key={id}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: on }}
+                  onPress={() => set('gender')(id)}
+                  scaleTo={0.92}
+                  style={[s.gender, on && s.genderOn]}
+                >
+                  {on && <GoldFill />}
+                  <Icon name={icon} size={18} color={on ? colors.onAccent : colors.muted} />
+                  <Txt style={s.genderText} color={on ? colors.onAccent : colors.muted}>
+                    {t(`gender.${id}`)}
+                  </Txt>
+                </Pressy>
+              );
+            })}
+          </View>
+        </FormRow>
+
+        <View style={s.fanTitle}>
+          <Icon name="star" size={17} color={colors.accent} />
+          <Txt kind="label" color={colors.cream}>
+            {t('reg.fanOf')}
+          </Txt>
+        </View>
+        <StarStrip value={form.fan_of_celebrity_id} onChange={set('fan_of_celebrity_id')} />
+
+        <FormRow badge={<Instagram />} label={t('reg.instagram')}>
+          <RowInput value={form.instagram} onChangeText={set('instagram')} autoCapitalize="none" autoCorrect={false} placeholder="name" accessibilityLabel={t('reg.instagram')} />
+        </FormRow>
+        <FormRow badge={<YouTube />} label={t('reg.youtube')}>
+          <RowInput value={form.youtube} onChangeText={set('youtube')} autoCapitalize="none" autoCorrect={false} placeholder="@channel" accessibilityLabel={t('reg.youtube')} />
+        </FormRow>
+        <FormRow icon="star" label={t('reg.directors')} style={s.chipRow}>
+          <ChipRow options={named(directors)} value={form.director_ids} onChange={set('director_ids')} />
+        </FormRow>
+        <FormRow icon="clapperboard" label={t('reg.movies')} style={s.chipRow}>
+          <ChipRow options={withCurrent(named(movies, 'title'), user.favourite_movies ?? [])} value={form.movie_ids} onChange={set('movie_ids')} />
+        </FormRow>
+        <FormRow icon="drama" label={t('reg.genres')} style={s.chipRow}>
+          <ChipRow options={named(genres)} value={form.genre_ids} onChange={set('genre_ids')} />
+        </FormRow>
+        <FormRow icon="heart" label={t('reg.interests')}>
+          <RowInput value={form.interests} onChangeText={set('interests')} placeholder={t('reg.interestsHint')} accessibilityLabel={t('reg.interests')} />
+        </FormRow>
+        <FormRow icon="bell" label={t('reg.jobs')} onPress={() => setSheet('jobs')}>
+          <Chosen
+            text={
+              jobNames.length > 1
+                ? t('reg.chosen', { first: jobNames[0], n: jobNames.length - 1 })
+                : jobNames[0] ?? t('reg.choose')
+            }
+          />
+        </FormRow>
+        {register ? (
+          <FormRow icon="gift" label={t('reg.referral')}>
+            <RowInput
+              value={form.referral_code}
+              onChangeText={v => set('referral_code')(v.toUpperCase())}
+              autoCapitalize="characters"
+              maxLength={20}
+              placeholder={t('common.optional')}
+              accessibilityLabel={t('reg.referral')}
+            />
+          </FormRow>
+        ) : (
+          <FormRow icon="pencil" label={t('profile.bio')}>
+            <RowInput value={form.bio} onChangeText={set('bio')} maxLength={300} multiline accessibilityLabel={t('profile.bio')} />
+          </FormRow>
+        )}
+
+        {save.error && <Notice bad>{errorText(save.error)}</Notice>}
+        <Button
+          title={register ? t('reg.register') : t('common.save')}
+          icon={register ? 'user-plus' : 'check'}
+          busy={save.isPending}
+          onPress={() => (complete ? save.mutate() : Alert.alert(t('reg.missing')))}
+          style={s.submit}
+        />
+        {register && (
+          <Txt kind="small" color={colors.muted} style={s.agree}>
+            {t('reg.agree')}{' '}
+            <Txt kind="small" color={colors.accent} accessibilityRole="link" onPress={() => navigation.navigate('Legal', { slug: 'terms' })}>
+              {t('reg.terms')}
+            </Txt>{' '}
+            {t('reg.and')}{' '}
+            <Txt kind="small" color={colors.accent} accessibilityRole="link" onPress={() => navigation.navigate('Legal', { slug: 'privacy' })}>
+              {t('legal.privacy')}
+            </Txt>
+            {t('reg.agreeEnd')}
+          </Txt>
+        )}
+      </ScrollView>
+
+      {sheet === 'designation' && (
+        <ChoiceSheet
+          title={t('reg.designation')}
+          options={designationOptions}
+          value={designationId}
+          onChange={set('designation_id')}
+          onClose={() => setSheet(null)}
+          onLocked={lockedHint}
+        />
+      )}
+      {sheet === 'language' && (
+        <ChoiceSheet
+          title={t('reg.language')}
+          options={languages.map(l => ({ id: l.code, name: l.native_name }))}
+          value={language}
+          onChange={setLanguage}
+          onClose={() => setSheet(null)}
+        />
+      )}
+      {sheet === 'jobs' && (
+        <ChoiceSheet
+          title={t('reg.jobs')}
+          options={named(categories)}
+          value={form.job_category_ids}
+          onChange={set('job_category_ids')}
+          onClose={() => setSheet(null)}
+        />
+      )}
+    </KeyboardAvoidingView>
+  );
+}
+
+export const OnboardingScreen = () => <ProfileForm mode="register" />;
+export const EditProfileScreen = () => <ProfileForm mode="edit" />;
+
+const s = StyleSheet.create({
+  flex: { flex: 1 },
+  strong: { fontWeight: '700' },
+  page: { flex: 1, backgroundColor: colors.page },
+  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4, paddingBottom: 6 },
+  headerTitle: { flex: 1, textAlign: 'center', fontWeight: '700', fontSize: 20, lineHeight: 28 },
+  tagline: { width: 112, textAlign: 'center', fontSize: 14, lineHeight: 17, transform: [{ rotate: '-8deg' }], marginRight: 6 },
+  content: { paddingHorizontal: 14, paddingTop: 6, gap: 8 },
+  photoRow: { flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 4 },
+  photo: {
+    width: 108,
+    height: 108,
+    borderRadius: 54,
+    borderWidth: 2.5,
+    borderColor: colors.accent,
+    overflow: 'hidden',
+    backgroundColor: colors.surface,
+    boxShadow: glow.strong,
+  },
+  photoImage: { width: '100%', height: '100%' },
+  photoEmpty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 4 },
+  photoBusy: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.shade },
+  photoSide: { flex: 1, gap: 10 },
+  photoButtons: { flexDirection: 'row', gap: 8 },
+  photoButton: {
+    flex: 1,
+    minHeight: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 20,
+    backgroundColor: colors.surface,
+  },
+  row: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    gap: 8,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 12,
+    backgroundColor: colors.surface,
+  },
+  rowIcon: { width: 26, alignItems: 'center' },
+  rowLabel: { width: 104 },
+  rowHint: { fontSize: 11, lineHeight: 14 },
+  rowValue: { flex: 1, minHeight: 46, justifyContent: 'center' },
+  rowInput: { color: colors.cream, fontSize: 15, paddingVertical: 8, minHeight: 44 },
+  chosen: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  toggleRow: { paddingVertical: 4 },
+  genderRow: { paddingVertical: 6 },
+  genders: { flexDirection: 'row', gap: 6 },
+  gender: {
+    flex: 1,
+    minHeight: 50,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 12,
+    backgroundColor: colors.raised,
+  },
+  genderOn: { borderColor: colors.accentLight, backgroundColor: colors.accent, boxShadow: glow.soft },
+  genderText: { fontSize: 11, lineHeight: 14, fontWeight: '700' },
+  fanTitle: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 },
+  stars: { flexDirection: 'row', alignItems: 'center' },
+  starList: { gap: 10, paddingVertical: 4, paddingRight: 8 },
+  star: { width: 70, alignItems: 'center', gap: 4 },
+  starRing: { padding: 2, borderRadius: 34, borderWidth: 2, borderColor: colors.border },
+  starOn: { borderColor: colors.accent, boxShadow: glow.strong },
+  starCheck: {
+    position: 'absolute',
+    right: -2,
+    bottom: -2,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.accent,
+  },
+  starName: { fontSize: 11, lineHeight: 14, textAlign: 'center' },
+  more: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    marginLeft: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.raised,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  instagram: {
+    width: 22,
+    height: 22,
+    borderRadius: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#D62976',
+  },
+  youtube: {
+    width: 24,
+    height: 17,
+    borderRadius: 5,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FF0000',
+  },
+  chipRow: { paddingRight: 0 },
+  chips: { gap: 6, paddingRight: 10, alignItems: 'center' },
+  chip: {
+    minHeight: 30,
+    paddingHorizontal: 12,
+    justifyContent: 'center',
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 15,
+    backgroundColor: colors.raised,
+  },
+  chipOn: { borderColor: colors.accentLight, backgroundColor: colors.accent },
+  chipText: { fontSize: 12, lineHeight: 16, fontWeight: '600' },
+  submit: { marginTop: 10, minHeight: 56, borderRadius: 16 },
+  agree: { textAlign: 'center' },
+  sheetShade: { flex: 1, backgroundColor: colors.shade },
+  sheet: {
+    maxHeight: '70%',
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    gap: 10,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    borderTopWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  sheetHandle: { alignSelf: 'center', width: 44, height: 5, borderRadius: 3, backgroundColor: colors.border },
+  sheetTitle: { marginBottom: 2 },
+  sheetList: { flexGrow: 0 },
+  option: {
+    minHeight: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+  },
+  optionOn: { backgroundColor: colors.accentSoft },
+  planOnly: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+});

@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { db, lockUser, newId, transaction } from '../db/index.js'
 import { attachMedia, publicMediaUrl, releaseMedia, signedMediaUrl } from '../lib/media.js'
 import { notify } from '../lib/notify.js'
-import { blockedIds, VISIBLE_ACCOUNT } from '../lib/people.js'
+import { badgesOf, blockedIds, VISIBLE_ACCOUNT } from '../lib/people.js'
 import { award, qualifyReferral } from '../lib/points.js'
 import { api } from '../lib/route.js'
 import { currentSubscription } from './payments.js'
@@ -43,7 +43,7 @@ export async function visibleFilter(viewerId, tx = db) {
   }
 }
 
-/** Author details shown on posts and comments: card fields plus the first star they favourited. */
+/** Author details shown on posts and comments: card fields, badges, and their star (the one they're the biggest fan of). */
 export async function authorsOf(userIds, tx = db) {
   const ids = [...new Set(userIds.filter(Boolean))]
   const [profiles, favourites] = await Promise.all([
@@ -51,13 +51,15 @@ export async function authorsOf(userIds, tx = db) {
     tx.find('user_favourites', { user_id: { $in: ids }, celebrity_id: { $exists: true } }, { sort: { created_at: 1 } }),
   ])
   const firstStar = new Map()
+  for (const p of profiles) if (p.fan_of_celebrity_id) firstStar.set(p.user_id, p.fan_of_celebrity_id)
   for (const f of favourites) if (!firstStar.has(f.user_id)) firstStar.set(f.user_id, f.celebrity_id)
-  const stars = await byId('celebrities', [...firstStar.values()], tx)
+  const [stars, badges] = await Promise.all([byId('celebrities', [...firstStar.values()], tx), badgesOf(profiles, tx)])
   return new Map(profiles.map((p) => {
+    // The star they're the biggest fan of comes first, then the first star they favourited.
     const star = stars.get(firstStar.get(p.user_id))
     return [p.user_id, {
       id: p.user_id, username: p.username, display_name: p.display_name, city: p.show_city ? p.city : '',
-      favourite: star ? { name: star.name, name_te: star.name_te } : null, avatar_url: publicMediaUrl(p.avatar_media_id),
+      favourite: star ? { name: star.name, name_te: star.name_te } : null, avatar_url: publicMediaUrl(p.avatar_media_id), ...badges(p),
     }]
   }))
 }
@@ -66,7 +68,7 @@ export async function authorsOf(userIds, tx = db) {
 export async function hydratePosts(posts, viewerId, tx = db) {
   if (!posts.length) return []
   const ids = posts.map((p) => p.id)
-  const [authors, clubs, movies, links, reactionCounts, commentCounts, mine, saved] = await Promise.all([
+  const [authors, clubs, movies, links, reactionCounts, commentCounts, mine, saved, shareCounts, follows] = await Promise.all([
     authorsOf(posts.map((p) => p.author_id), tx),
     byId('fan_clubs', posts.map((p) => p.club_id), tx),
     byId('movies', posts.map((p) => p.movie_id), tx),
@@ -75,10 +77,24 @@ export async function hydratePosts(posts, viewerId, tx = db) {
     tx.aggregate('comments', [{ $match: { post_id: { $in: ids }, status: 'published' } }, { $group: { _id: '$post_id', n: { $sum: 1 } } }]),
     viewerId ? tx.find('reactions', { post_id: { $in: ids }, user_id: viewerId }) : [],
     viewerId ? tx.find('saved_posts', { post_id: { $in: ids }, user_id: viewerId }) : [],
+    tx.aggregate('post_shares', [{ $match: { post_id: { $in: ids } } }, { $group: { _id: '$post_id', n: { $sum: 1 } } }]),
+    viewerId ? tx.find('follows', { follower_id: viewerId, followee_id: { $in: posts.map((p) => p.author_id) } }) : [],
   ])
+  // The three most used reactions on each post, most used first.
+  const byType = await tx.aggregate('reactions', [
+    { $match: { post_id: { $in: ids } } },
+    { $group: { _id: { post: '$post_id', type: '$type' }, n: { $sum: 1 } } },
+    { $sort: { n: -1, '_id.type': 1 } },
+  ])
+  const topReactions = new Map()
+  for (const { _id } of byType) {
+    const list = topReactions.get(_id.post) ?? []
+    if (list.length < 3) topReactions.set(_id.post, [...list, _id.type])
+  }
+  const followOf = new Map(follows.map((x) => [x.followee_id, x.status]))
   const media = await byId('media_assets', links.map((l) => l.media_id), tx)
   const count = (rows) => new Map(rows.map((x) => [x._id, x.n]))
-  const reactionsOf = count(reactionCounts), commentsOf = count(commentCounts)
+  const reactionsOf = count(reactionCounts), commentsOf = count(commentCounts), sharesOf = count(shareCounts)
   const myReaction = new Map(mine.map((x) => [x.post_id, x.type]))
   const savedIds = new Set(saved.map((x) => x.post_id))
   return posts.map((p) => {
@@ -86,12 +102,14 @@ export async function hydratePosts(posts, viewerId, tx = db) {
     const club = clubs.get(p.club_id)
     return {
       id: p.id, kind: p.kind, body: p.body, link_url: p.link_url ?? null, is_announcement: p.is_announcement, status: p.status, created_at: p.created_at,
-      is_mine: p.author_id === viewerId, author: authors.get(p.author_id) ?? null,
+      is_mine: p.author_id === viewerId,
+      author: authors.has(p.author_id) ? { ...authors.get(p.author_id), follow_status: followOf.get(p.author_id) ?? null } : null,
       club: club ? { id: club.id, name: club.name } : null,
       movie: movie ? { id: movie.id, title: movie.title, title_te: movie.title_te, poster: movie.poster_media_id ?? null, poster_url: publicMediaUrl(movie.poster_media_id) } : null,
       media: links.filter((l) => l.post_id === p.id).map((l) => media.get(l.media_id)).filter(Boolean)
         .map((m) => ({ id: m.id, kind: m.kind, width: m.width, height: m.height, url: signedMediaUrl(m.id) })),
-      reaction_count: reactionsOf.get(p.id) ?? 0, comment_count: commentsOf.get(p.id) ?? 0,
+      reaction_count: reactionsOf.get(p.id) ?? 0, comment_count: commentsOf.get(p.id) ?? 0, share_count: sharesOf.get(p.id) ?? 0,
+      top_reactions: topReactions.get(p.id) ?? [],
       my_reaction: myReaction.get(p.id) ?? null, saved: savedIds.has(p.id),
     }
   })
@@ -109,14 +127,15 @@ export async function listPosts(user, query, extra = {}, order = 'latest') {
     const sort = order === 'announcements' ? { is_announcement: -1, created_at: -1, id: 1 } : { created_at: -1, id: 1 }
     return paginate('posts', match, query, { sort, map })
   }
-  if (order === 'popular') {
+  if (order === 'popular' || order === 'trending') {
     return paginatePipeline('posts', [
       { $match: match },
       { $lookup: { from: 'reactions', localField: 'id', foreignField: 'post_id', as: 'r', pipeline: [{ $project: { _id: 1 } }] } },
       { $lookup: { from: 'comments', localField: 'id', foreignField: 'post_id', as: 'c', pipeline: [{ $match: { status: 'published' } }, { $project: { _id: 1 } }] } },
-      { $addFields: { score: { $add: [{ $size: '$r' }, { $multiply: [2, { $size: '$c' }] }] } } },
+      { $lookup: { from: 'post_shares', localField: 'id', foreignField: 'post_id', as: 's', pipeline: [{ $project: { _id: 1 } }] } },
+      { $addFields: { score: { $add: [{ $size: '$r' }, { $multiply: [2, { $size: '$c' }] }, { $multiply: [3, { $size: '$s' }] }] } } },
       { $sort: { score: -1, created_at: -1, id: 1 } },
-      { $project: { r: 0, c: 0, score: 0 } },
+      { $project: { r: 0, c: 0, s: 0, score: 0 } },
     ], query, { map })
   }
   // For you: recent posts, boosted by people, stars, movies and clubs the viewer follows.
@@ -172,9 +191,10 @@ export async function afterPublish(tx, post) {
 
 // ── Posts ──
 r.get('/posts', {
-  summary: 'The feed: for_you (recent posts, boosted by people, clubs and stars you follow), following, latest or popular.', paginated: true,
+  summary: 'The feed: for_you (recent posts, boosted by people, clubs and stars you follow), following, latest, popular (7 days) or trending (2 days).',
+  paginated: true,
   query: pageQuery.extend({
-    feed: z.enum(['for_you', 'following', 'latest', 'popular']).default('latest'),
+    feed: z.enum(['for_you', 'following', 'latest', 'popular', 'trending']).default('latest'),
     tag: text(50, 0).optional(), q: text(80, 0).optional(), movie_id: id.optional(), celebrity_id: id.optional(), club_id: id.optional(),
   }),
 }, async ({ user, query }) => {
@@ -198,7 +218,8 @@ r.get('/posts', {
     })
   }
   if (query.feed === 'popular') extra.$and.push({ created_at: { $gt: new Date(Date.now() - 7 * 24 * HOUR) } })
-  const order = query.feed === 'popular' ? 'popular' : query.feed === 'for_you' ? 'for_you' : query.club_id ? 'announcements' : 'latest'
+  if (query.feed === 'trending') extra.$and.push({ created_at: { $gt: new Date(Date.now() - 48 * HOUR) } })
+  const order = ['popular', 'trending', 'for_you'].includes(query.feed) ? query.feed : query.club_id ? 'announcements' : 'latest'
   return listPosts(user, query, extra.$and.length ? extra : {}, order)
 })
 
@@ -276,6 +297,14 @@ r.del('/posts/:id', { summary: 'Delete your own post', auth: 'user', params: idP
   if (!row) throw notFound('Post')
   for (const m of await tx.find('post_media', { post_id: row.id })) await releaseMedia(tx, m.media_id)
 }))
+
+r.post('/posts/:id/shares', {
+  summary: 'Counts a share of a post. Each member counts once per post. Guests are not counted.', params: idParams,
+}, async ({ user, params }) => {
+  await visiblePost(user, params.id)
+  if (user) await db.insertIfNew('post_shares', { post_id: params.id, user_id: user.id }, {})
+  return { share_count: await db.count('post_shares', { post_id: params.id }) }
+})
 
 r.put('/posts/:id/save', { summary: 'Save a post', auth: 'member', params: idParams }, async ({ user, params }) => {
   await visiblePost(user, params.id)

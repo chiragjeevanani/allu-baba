@@ -2,9 +2,10 @@ import React, { useEffect, useRef } from 'react';
 import { Animated, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp } from '../context/AppContext';
-import { colors } from '../theme';
+import { useMemberOnly } from '../hooks';
+import { colors, glow } from '../theme';
 import { Pressy, reduceMotion } from './motion';
-import { Icon, IconButton, Txt } from './ui';
+import { Avatar, Icon, IconButton, Txt } from './ui';
 
 // The app's top and tab bars. The website has its own versions in module/user, so change both together.
 
@@ -42,12 +43,34 @@ export function AppHeader({ navigation, route, options, back }) {
 
 export function AppTabBar({ state, descriptors, navigation }) {
   const insets = useSafeAreaInsets();
+  const { user } = useApp();
+  const memberOnly = useMemberOnly();
   return (
-    <View style={[s.tabs, { paddingBottom: insets.bottom }]}>
+    <View style={[s.tabs, { paddingBottom: insets.bottom + 4 }]}>
       {state.routes.map((route, index) => {
         const { tabBarLabel, tabBarIconName, tabBarBadge } =
           descriptors[route.key].options;
         const active = state.index === index;
+        // The middle button opens the post editor instead of a tab.
+        if (route.name === 'Create') {
+          return (
+            <Pressy
+              key={route.key}
+              scaleTo={0.9}
+              accessibilityRole="button"
+              accessibilityLabel={tabBarLabel}
+              onPress={() => memberOnly(() => navigation.navigate('CreatePost'))}
+              style={s.tab}
+            >
+              <View style={s.create}>
+                <Icon name="plus" size={32} color={colors.accent} />
+              </View>
+              <Txt numberOfLines={1} color={colors.accent} style={[s.tabLabel, s.tabLabelOn]}>
+                {tabBarLabel}
+              </Txt>
+            </Pressy>
+          );
+        }
         const press = () => {
           const event = navigation.emit({
             type: 'tabPress',
@@ -69,21 +92,13 @@ export function AppTabBar({ state, descriptors, navigation }) {
             onPress={press}
             style={s.tab}
           >
-            <TabIcon name={tabBarIconName} active={active} />
-            <Txt
-              numberOfLines={1}
-              color={active ? colors.cream : colors.muted}
-              style={[s.tabLabel, active && s.tabLabelOn]}
-            >
-              {tabBarLabel}
-            </Txt>
-            {tabBarBadge ? (
-              <View style={s.badge}>
-                <Txt color={colors.onRed} style={s.badgeText}>
-                  {tabBarBadge}
-                </Txt>
-              </View>
-            ) : null}
+            <TabIcon
+              name={tabBarIconName}
+              active={active}
+              person={route.name === 'Me' && user?.onboarded_at ? user : null}
+              label={tabBarLabel}
+              dot={Boolean(tabBarBadge)}
+            />
           </Pressy>
         );
       })}
@@ -91,8 +106,8 @@ export function AppTabBar({ state, descriptors, navigation }) {
   );
 }
 
-/** The marigold pill grows in behind the chosen tab, and its icon hops. */
-function TabIcon({ name, active }) {
+/** The chosen tab sits in a gold-edged box with a gold line under it. Its icon hops when chosen. */
+function TabIcon({ name, active, person, label, dot }) {
   const on = useRef(new Animated.Value(active ? 1 : 0)).current;
   const hop = useRef(new Animated.Value(0)).current;
   useEffect(() => {
@@ -127,22 +142,26 @@ function TabIcon({ name, active }) {
     inputRange: [0, 1],
     outputRange: [0, -4],
   });
+  const tint = active ? colors.accent : colors.muted;
   return (
-    <View style={s.pill}>
+    <View style={s.tabBox}>
       <Animated.View
-        style={[
-          StyleSheet.absoluteFill,
-          s.pillOn,
-          { opacity: on, transform: [{ scaleX: on }] },
-        ]}
+        style={[s.tabBoxOn, { opacity: on, transform: [{ scale: on.interpolate({ inputRange: [0, 1], outputRange: [0.8, 1] }) }] }]}
       />
       <Animated.View style={{ transform: [{ translateY }] }}>
-        <Icon
-          name={name}
-          size={22}
-          color={active ? colors.onAccent : colors.muted}
-        />
+        {person ? (
+          <View style={[s.me, active && s.meOn]}>
+            <Avatar person={person} size={28} />
+          </View>
+        ) : (
+          <Icon name={name} size={24} color={tint} />
+        )}
+        {dot && <View style={s.dot} />}
       </Animated.View>
+      <Txt numberOfLines={1} color={active ? colors.accent : colors.muted} style={[s.tabLabel, active && s.tabLabelOn]}>
+        {label}
+      </Txt>
+      <Animated.View style={[s.underline, { opacity: on, transform: [{ scaleX: on }] }]} />
     </View>
   );
 }
@@ -161,42 +180,68 @@ const s = StyleSheet.create({
   titleSmall: { fontSize: 20, lineHeight: 30 },
   tabs: {
     flexDirection: 'row',
-    backgroundColor: colors.surface,
+    alignItems: 'flex-end',
+    backgroundColor: '#0D0905',
     borderTopWidth: 1,
-    borderTopColor: colors.line,
+    borderTopColor: 'rgba(245, 184, 58, 0.35)',
+    boxShadow: '0px -6px 18px rgba(245, 184, 58, 0.12)',
     paddingTop: 6,
+    paddingHorizontal: 4,
   },
   tab: {
     flex: 1,
-    height: 64,
+    height: 66,
     alignItems: 'center',
-    justifyContent: 'flex-start',
-    gap: 4,
+    justifyContent: 'flex-end',
   },
-  pill: {
-    width: 60,
-    height: 32,
+  tabBox: {
+    width: '96%',
+    maxWidth: 82,
+    height: 62,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+  },
+  tabBoxOn: {
+    ...StyleSheet.absoluteFillObject,
     borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 184, 58, 0.45)',
+    backgroundColor: 'rgba(245, 184, 58, 0.16)',
   },
-  pillOn: { borderRadius: 16, backgroundColor: colors.accent },
-  tabLabel: { fontSize: 12, lineHeight: 18 },
-  tabLabelOn: { fontWeight: '700' },
-  badge: {
+  underline: {
     position: 'absolute',
-    top: -2,
-    left: '50%',
-    marginLeft: 10,
-    minWidth: 20,
-    height: 20,
-    paddingHorizontal: 5,
-    borderRadius: 10,
-    borderWidth: 2,
-    borderColor: colors.surface,
+    bottom: -4,
+    width: 34,
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: colors.accent,
+  },
+  tabLabel: { fontSize: 12, lineHeight: 16 },
+  tabLabelOn: { fontWeight: '700' },
+  create: {
+    width: 64,
+    height: 64,
+    marginBottom: 2,
+    borderRadius: 32,
+    borderWidth: 3,
+    borderColor: colors.accent,
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: colors.page,
+    boxShadow: glow.strong,
+  },
+  me: { borderRadius: 16, borderWidth: 2, borderColor: 'transparent' },
+  meOn: { borderColor: colors.accent },
+  dot: {
+    position: 'absolute',
+    top: -1,
+    right: -3,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    borderWidth: 1.5,
+    borderColor: '#0D0905',
     backgroundColor: colors.red,
   },
-  badgeText: { fontSize: 11, lineHeight: 14, fontWeight: '700' },
 });

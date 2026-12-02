@@ -1,14 +1,12 @@
 import { Alert } from '@app/lib/alert'
-import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api } from '../api/client'
 import PagedList from '../components/PagedList'
 import PostCard from '../components/PostCard'
-import { PersonRow, SocialFields, StarPicker } from '../components/shared'
-import { Avatar, Button, Choices, Empty, Field, FileButton, Icon, Loading, MenuItem, Page, Press, Problem, Row, Toggle, Txt } from '../components/ui'
+import { PersonRow } from '../components/shared'
+import { Avatar, Button, Empty, Icon, Loading, MenuItem, Page, Press, Problem, Row, Txt } from '../components/ui'
 import { useApp } from '../context/appContext'
-import { useAction, useFavouriteOptions, useGet, useGoBack, useJobCategories, useMemberOnly, usePaged } from '../hooks'
-import { shrinkPhoto, withCurrent } from '../utils'
+import { useAction, useGet, useGoBack, useMemberOnly, usePaged } from '../hooks'
 
 const renderPost = (post) => <PostCard post={post} />
 
@@ -168,68 +166,4 @@ export function BlockedPage() {
   )
 }
 
-export function EditProfilePage() {
-  const { t, user, setUser, languages, pick } = useApp()
-  const goBack = useGoBack()
-  const options = useFavouriteOptions()
-  const categories = useJobCategories()
-  const ids = (list) => list.map((item) => item.id)
-  const named = (list) => list.map((item) => ({ id: item.id, name: pick(item, 'name') }))
-  const [photo, setPhoto] = useState(user.avatar_url)
-  const [form, setForm] = useState({
-    display_name: user.display_name, username: user.username, bio: user.bio, city: user.city, gender: user.gender ?? '',
-    preferred_language: user.preferred_language, interests: user.interests.join(', '), avatar_media_id: user.avatar_media_id,
-    show_city: user.show_city, is_private: user.is_private, celebrity_ids: ids(user.favourite_celebrities), movie_ids: ids(user.favourite_movies),
-    genre_ids: ids(user.favourite_genres), job_category_ids: user.job_category_ids,
-    fan_of_celebrity_id: user.fan_of_celebrity_id ?? '', instagram_url: user.instagram_url ?? '', youtube_url: user.youtube_url ?? '',
-  })
-  const set = (key) => (value) => setForm((current) => ({ ...current, [key]: value }))
 
-  const upload = useAction(async (file) => api.upload(await shrinkPhoto(file, 1024), 'avatar'), {
-    onSuccess: (media) => {
-      set('avatar_media_id')(media.id)
-      setPhoto(media.url)
-    },
-  })
-  const save = useAction(() => api.patch('/users/me', {
-    ...form,
-    gender: form.gender || null,
-    fan_of_celebrity_id: form.fan_of_celebrity_id || undefined,
-    interests: form.interests.split(',').map((x) => x.trim()).filter(Boolean).slice(0, 15),
-  }), {
-    refresh: ['/profiles', '/posts'],
-    onSuccess: (updated) => {
-      setUser(updated)
-      goBack()
-    },
-  })
-
-  return (
-    <Page>
-      <Row>
-        <Avatar person={{ display_name: form.display_name, avatar_url: photo }} size={76} />
-        <div className="photo-buttons">
-          <FileButton kind="secondary" title={t('profile.photo')} busy={upload.isPending} accept="image/jpeg,image/png,image/webp" onFiles={([file]) => upload.mutate(file)} />
-          {photo && <Button kind="secondary" title={t('common.remove')} onClick={() => { set('avatar_media_id')(null); setPhoto(null) }} />}
-        </div>
-      </Row>
-      <Field label={t('profile.name')} value={form.display_name} onChange={set('display_name')} maxLength={60} />
-      <Field label={t('profile.username')} value={form.username} onChange={set('username')} autoCapitalize="none" maxLength={30} />
-      <Field label={t('profile.bio')} value={form.bio} onChange={set('bio')} multiline maxLength={300} />
-      <Field label={t('profile.city')} value={form.city} onChange={set('city')} maxLength={80} />
-      <Toggle label={t('profile.showCity')} value={form.show_city} onChange={set('show_city')} />
-      <Toggle label={t('profile.makePrivate')} hint={t('profile.makePrivateHint')} value={form.is_private} onChange={set('is_private')} />
-      <Choices label={t('profile.language')} options={languages.map((l) => ({ id: l.code, name: l.native_name }))} value={form.preferred_language} onChange={set('preferred_language')} />
-      <Choices optional label={`${t('profile.gender')} (${t('common.optional')})`} options={['female', 'male', 'other', 'undisclosed'].map((id) => ({ id, name: t(`gender.${id}`) }))}
-        value={form.gender} onChange={set('gender')} />
-      <StarPicker value={form.fan_of_celebrity_id} onChange={set('fan_of_celebrity_id')} />
-      <SocialFields form={form} set={set} />
-      <Choices label={t('profile.stars')} options={withCurrent(options.celebrities, named(user.favourite_celebrities))} value={form.celebrity_ids} onChange={set('celebrity_ids')} />
-      <Choices label={t('profile.movies')} options={withCurrent(options.movies, named(user.favourite_movies))} value={form.movie_ids} onChange={set('movie_ids')} />
-      <Choices label={t('profile.genres')} options={withCurrent(options.genres, named(user.favourite_genres))} value={form.genre_ids} onChange={set('genre_ids')} />
-      <Field label={t('profile.interests')} value={form.interests} onChange={set('interests')} hint={t('profile.interestsHint')} />
-      <Choices label={t('profile.jobAlerts')} options={categories} value={form.job_category_ids} onChange={set('job_category_ids')} />
-      <Button title={t('common.save')} busy={save.isPending} disabled={upload.isPending || form.display_name.trim().length < 2} onClick={() => save.mutate()} />
-    </Page>
-  )
-}

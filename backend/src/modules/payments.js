@@ -270,7 +270,7 @@ export async function currentSubscription(userId, tx = db) {
   return {
     id: sub.id, key: plan.key, name: plan.name, name_te: plan.name_te, benefits: plan.benefits, benefits_te: plan.benefits_te,
     fotd_discount_percent: plan.fotd_discount_percent, can_post_in_clubs: plan.can_post_in_clubs, animated_reactions: plan.animated_reactions,
-    can_hide_club_posts: plan.can_hide_club_posts, starts_at: sub.starts_at, expires_at: last.expires_at,
+    can_hide_club_posts: plan.can_hide_club_posts, verified_badge: Boolean(plan.verified_badge), starts_at: sub.starts_at, expires_at: last.expires_at,
   }
 }
 
@@ -323,6 +323,7 @@ f.get('/fan-of-the-day', { summary: "Today's Fan of the Day" }, async ({ user })
   const hidden = new Set(await blockedIds(user?.id))
   const active = new Set(await db.distinct('users', 'id', { id: { $in: bookings.map((b) => b.user_id) }, status: 'active' }))
   const people = new Map((await db.find('user_profiles', { user_id: { $in: bookings.map((b) => b.user_id) } })).map((p) => [p.user_id, p]))
+  const stars = await byId('celebrities', [...people.values()].map((p) => p.fan_of_celebrity_id))
   const items = []
   for (const slot of slots) {
     for (const b of bookings.filter((x) => x.slot_id === slot.id && active.has(x.user_id) && !hidden.has(x.user_id))) {
@@ -330,6 +331,8 @@ f.get('/fan-of-the-day', { summary: "Today's Fan of the Day" }, async ({ user })
       items.push({
         id: b.id, message: b.message, slot_date: slot.slot_date, label: slot.label, ends_at: slot.ends_at, user_id: b.user_id,
         username: p.username, display_name: p.display_name, city: p.show_city ? p.city : '', avatar_url: publicMediaUrl(p.avatar_media_id),
+        // The star they're the biggest fan of, shown as a hashtag such as #ArjunVelluriFan.
+        fan_of: stars.has(p.fan_of_celebrity_id) ? { name: stars.get(p.fan_of_celebrity_id).name, name_te: stars.get(p.fan_of_celebrity_id).name_te ?? '' } : null,
       })
     }
   }

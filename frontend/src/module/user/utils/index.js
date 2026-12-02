@@ -98,3 +98,23 @@ const textOf = (children) => {
 }
 /** Headings use a Telugu font when the text has Telugu letters, and the wide display font otherwise. Like displayFont in the app. */
 export const displayClass = (children) => (/[ఀ-౿]/.test(textOf(children)) ? 'display-te' : 'display')
+
+// Instagram and YouTube in the profile form. Matches mobile/src/screens/ProfileForm.js.
+const SITES = { instagram: 'https://www.instagram.com/', youtube: 'https://www.youtube.com/@' }
+
+/** Members can type their Instagram or YouTube name, or paste a link. Both are saved as a link. */
+export function socialUrl(value, site) {
+  const text = (value ?? '').trim()
+  if (!text) return ''
+  if (/^https?:\/\//i.test(text)) return text.replace(/^http:/i, 'https:')
+  const name = text.replace(/^(www\.|m\.)?(instagram|youtube)\.com\/?/i, '').replace(/\/?(www\.)?(instagram|youtube)\.com\/?$/i, '').replace(/^@/, '').replace(/\/+$/, '')
+  return name ? SITES[site] + name : ''
+}
+export const handleOf = (url) => (url ?? '').replace(/^https:\/\/(www\.|m\.)?(instagram|youtube)\.com\/@?/i, '')
+
+/** 1200 becomes 1.2K, as in the client's designs. */
+export function compact(n = 0) {
+  if (n < 1000) return String(n)
+  if (n < 1000000) return `${(n / 1000).toFixed(n < 10000 ? 1 : 0).replace(/\.0$/, '')}K`
+  return `${(n / 1000000).toFixed(1).replace(/\.0$/, '')}M`
+}

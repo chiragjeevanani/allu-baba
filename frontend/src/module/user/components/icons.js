@@ -1,15 +1,13 @@
+// Made by a script from every icon name the app and website use. Add an icon here when you use a new one.
 import {
-  ArrowLeft, BadgeCheck, Bell, Camera, Coins, Play, Radio, Bookmark, Briefcase, Calendar, Check, ChevronRight, CirclePlay, Clapperboard, Compass, Crown, EllipsisVertical, ExternalLink, Flag, Gift,
-  Globe, Heart, House, Image, Link, Lock, LogOut, Megaphone, MessageCircle, Newspaper, Plus, RefreshCw, Search, Send, Settings, Share2, Shield, SquarePen,
-  Star, Ticket, Trash2, Trophy, Tv, User, UsersRound, X,
+  ArrowLeft, ArrowRight, Badge, BadgeCheck, Ban, Bell, Bold, Bookmark, Briefcase, BriefcaseBusiness, Camera, Check, ChevronDown, ChevronLeft,
+  ChevronRight, CircleCheck, CirclePlay, Clapperboard, Club, Coins, Compass, Contact, Copyright, Crown, Currency, Drama, Edit,
+  EllipsisVertical, ExternalLink, File, Files, Film, Flag, Flame, Form, Forward, Gift, Globe, Grid, Group, Hash, Heading, Heart, House, Icon,
+  Image, Italic, LifeBuoy, Link, List, Lock, LogOut, MapPin, Mars, Megaphone, Menu, MenuIcon, MessageCircle, Newspaper, Pencil, Phone, Pill,
+  Play, Plus, Radio, RefreshCw, Search, Section, Send, Settings, Share2, Shield, ShieldCheck, Sidebar, Smile, Split, SquarePen, Star,
+  StarCheck, Summary, Tag, Tags, Text, Ticket, Trailer, Trash2, Trophy, Tv, TvMinimalPlay, Type, Underline, User, UserPlus, UserRound,
+  UsersRound, Venus, VenusAndMars, Video, Watch, X, Zap,
 } from 'lucide-react'
 
 /** The same Lucide icons as the app, with the same names. */
-export const ICONS = {
-  'arrow-left': ArrowLeft, 'badge-check': BadgeCheck, camera: Camera, coins: Coins, play: Play, radio: Radio, bell: Bell, bookmark: Bookmark, briefcase: Briefcase, calendar: Calendar, check: Check, 'chevron-right': ChevronRight,
-  'circle-play': CirclePlay, clapperboard: Clapperboard, compass: Compass, crown: Crown, 'ellipsis-vertical': EllipsisVertical, 'external-link': ExternalLink,
-  flag: Flag, gift: Gift, globe: Globe, heart: Heart, house: House, image: Image, link: Link, lock: Lock, 'log-out': LogOut, megaphone: Megaphone,
-  'message-circle': MessageCircle, newspaper: Newspaper, plus: Plus, 'refresh-cw': RefreshCw, search: Search, send: Send, settings: Settings,
-  'share-2': Share2, shield: Shield, 'square-pen': SquarePen, star: Star, ticket: Ticket, 'trash-2': Trash2, trophy: Trophy, tv: Tv, user: User,
-  'users-round': UsersRound, x: X,
-}
+export const ICONS = { 'arrow-left': ArrowLeft, 'arrow-right': ArrowRight, badge: Badge, 'badge-check': BadgeCheck, ban: Ban, bell: Bell, bold: Bold, bookmark: Bookmark, briefcase: Briefcase, 'briefcase-business': BriefcaseBusiness, camera: Camera, check: Check, 'chevron-down': ChevronDown, 'chevron-left': ChevronLeft, 'chevron-right': ChevronRight, 'circle-check': CircleCheck, 'circle-play': CirclePlay, clapperboard: Clapperboard, club: Club, coins: Coins, compass: Compass, contact: Contact, copyright: Copyright, crown: Crown, currency: Currency, drama: Drama, edit: Edit, 'ellipsis-vertical': EllipsisVertical, 'external-link': ExternalLink, file: File, files: Files, film: Film, flag: Flag, flame: Flame, form: Form, forward: Forward, gift: Gift, globe: Globe, grid: Grid, group: Group, hash: Hash, heading: Heading, heart: Heart, house: House, icon: Icon, image: Image, italic: Italic, 'life-buoy': LifeBuoy, link: Link, list: List, lock: Lock, 'log-out': LogOut, 'map-pin': MapPin, mars: Mars, megaphone: Megaphone, menu: Menu, 'menu-icon': MenuIcon, 'message-circle': MessageCircle, newspaper: Newspaper, pencil: Pencil, phone: Phone, pill: Pill, play: Play, plus: Plus, radio: Radio, 'refresh-cw': RefreshCw, search: Search, section: Section, send: Send, settings: Settings, 'share-2': Share2, shield: Shield, 'shield-check': ShieldCheck, sidebar: Sidebar, smile: Smile, split: Split, 'square-pen': SquarePen, star: Star, 'star-check': StarCheck, summary: Summary, tag: Tag, tags: Tags, text: Text, ticket: Ticket, trailer: Trailer, 'trash-2': Trash2, trophy: Trophy, tv: Tv, 'tv-minimal-play': TvMinimalPlay, type: Type, underline: Underline, user: User, 'user-plus': UserPlus, 'user-round': UserRound, 'users-round': UsersRound, venus: Venus, 'venus-and-mars': VenusAndMars, video: Video, watch: Watch, x: X, zap: Zap }

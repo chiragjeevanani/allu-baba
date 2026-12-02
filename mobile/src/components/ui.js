@@ -17,7 +17,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp } from '../context/AppContext';
 import { useErrorText } from '../hooks';
-import { colors, displayKinds, fonts, posterColor, type } from '../theme';
+import { colors, displayKinds, fonts, glow, posterColor, type } from '../theme';
 import { FadeIn, Pressy, reduceMotion, useDrift } from './motion';
 
 // Matches module/user/components/ui.jsx on the website piece by piece, so change both together.
@@ -67,6 +67,19 @@ export function Txt({ kind = 'body', color, style, children, ...props }) {
   );
 }
 
+const GOLD = require('../assets/images/gold.png');
+
+/** The gold gradient behind buttons, chips and the chosen tab. Place it first inside a box with overflow hidden. */
+export const GoldFill = () => (
+  <Image
+    source={GOLD}
+    resizeMode="stretch"
+    style={s.goldFill}
+    accessible={false}
+    importantForAccessibility="no"
+  />
+);
+
 export const Row = ({ style, ...props }) => (
   <View {...props} style={[s.row, style]} />
 );
@@ -90,6 +103,7 @@ export function Button({
 }) {
   const [background, border, text] = LOOKS[kind];
   const off = disabled || busy;
+  const gold = kind === 'primary' || kind === 'gold';
   return (
     <Pressy
       accessibilityRole="button"
@@ -99,10 +113,12 @@ export function Button({
       style={[
         s.button,
         { backgroundColor: background, borderColor: border },
+        gold && s.goldButton,
         off && s.dim,
         style,
       ]}
     >
+      {gold && <GoldFill />}
       {busy ? (
         <ActivityIndicator color={text} />
       ) : (
@@ -124,6 +140,7 @@ export function IconButton({ icon, label, onPress, color, size, filled }) {
       scaleTo={0.86}
       style={[s.iconButton, filled && s.iconFilled]}
     >
+      {filled && <GoldFill />}
       <Icon name={icon} color={filled ? colors.onAccent : color} size={size} />
     </Pressy>
   );
@@ -181,6 +198,7 @@ export function Choices({ label, options, value, onChange, scroll, optional }) {
         scaleTo={0.92}
         style={[s.chip, on && s.chipOn]}
       >
+        {on && <GoldFill />}
         {on && many && <Icon name="check" size={16} color={colors.onAccent} />}
         <Txt
           kind="small"
@@ -283,7 +301,7 @@ function Track({ value }) {
   });
   const thumbColor = slide.interpolate({
     inputRange: [0, 1],
-    outputRange: [colors.cream, colors.onAccent],
+    outputRange: [colors.cream, colors.cream],
   });
   const translateX = slide.interpolate({
     inputRange: [0, 1],
@@ -301,7 +319,23 @@ function Track({ value }) {
   );
 }
 
-export function Toggle({ label, hint, value, onChange, disabled }) {
+/** A switch with its label. bare shows only the switch, for rows that show the label themselves. */
+export function Toggle({ label, hint, value, onChange, disabled, bare }) {
+  if (bare) {
+    return (
+      <Pressable
+        accessibilityRole="switch"
+        accessibilityLabel={label}
+        accessibilityState={{ checked: value, disabled: Boolean(disabled) }}
+        disabled={disabled}
+        hitSlop={10}
+        onPress={() => onChange(!value)}
+        style={[s.bareToggle, disabled && s.dim]}
+      >
+        <Track value={value} />
+      </Pressable>
+    );
+  }
   return (
     <Pressable
       accessibilityRole="switch"
@@ -726,8 +760,18 @@ const s = StyleSheet.create({
     width: 44,
     height: 44,
     margin: 2,
+    overflow: 'hidden',
     backgroundColor: colors.accent,
+    boxShadow: glow.soft,
   },
+  goldFill: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width: '100%',
+    height: '100%',
+  },
+  goldButton: { overflow: 'hidden', borderWidth: 0, boxShadow: glow.soft },
   field: { gap: 6 },
   input: {
     minHeight: 50,
@@ -756,16 +800,21 @@ const s = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     borderWidth: 1.5,
-    borderColor: colors.line,
+    borderColor: colors.border,
     borderRadius: 22,
     backgroundColor: colors.surface,
   },
-  chipOn: { backgroundColor: colors.accent, borderColor: colors.accent },
+  chipOn: {
+    overflow: 'hidden',
+    backgroundColor: colors.accent,
+    borderColor: colors.accentLight,
+  },
   textTabs: { flexDirection: 'row', gap: 22, paddingHorizontal: 16 },
   textTab: { minHeight: 48, justifyContent: 'center', paddingTop: 6 },
   underline: { height: 4, marginTop: 6, borderRadius: 2 },
   underlineOn: { backgroundColor: colors.accent },
   toggle: { minHeight: 52 },
+  bareToggle: { alignSelf: 'flex-end' },
   track: {
     width: 50,
     height: 30,

@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import React, { createContext, use, useCallback, useEffect, useMemo, useState } from 'react';
+import { hindi } from '../i18n/hindi';
 import { strings } from '../i18n/strings';
 import { Alert } from '../lib/alert';
 import { api, clearSession, restoreSession, setSessionEndHandler } from '../lib/api';
@@ -11,7 +12,8 @@ export const useApp = () => use(AppContext);
 
 export function translate(language, overrides, key, values) {
   const entry = strings[key];
-  const text = overrides?.[language]?.[key] ?? (language === 'te' ? entry?.[1] : entry?.[0]) ?? key;
+  const own = language === 'te' ? entry?.[1] : language === 'hi' ? hindi[key] : entry?.[0];
+  const text = overrides?.[language]?.[key] ?? own ?? entry?.[0] ?? key;
   return values ? text.replace(/\{(\w+)\}/g, (_, name) => values[name] ?? '') : text;
 }
 
@@ -89,10 +91,12 @@ export function AppProvider({ children }) {
       languages: bootstrap?.languages ?? [
         { code: 'te', native_name: 'తెలుగు' },
         { code: 'en', native_name: 'English' },
+        { code: 'hi', native_name: 'हिन्दी' },
       ],
       banners: bootstrap?.banners ?? [],
-      /** Picks the Telugu value of a field when there is one, such as title or title_te. */
-      pick: (item, field) => (language === 'te' && item?.[`${field}_te`]) || item?.[field] || '',
+      /** Picks the value in the member's language when there is one, such as title_te or name_hi, or else the English one. */
+      pick: (item, field) =>
+        (language !== 'en' && item?.[`${field}_${language}`]) || item?.[field] || '',
       loadUser,
       setUser: user => {
         setState({ status: 'signed_in', user });

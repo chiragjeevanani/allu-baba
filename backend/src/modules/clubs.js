@@ -26,9 +26,10 @@ const HIDDEN_BY_CLUB = { $or: [{ moderation_note: startsWith(ADMIN_NOTE) }, { mo
 /** The club fields the apps show, with member count and the viewer's membership. */
 async function shapeClubs(clubs, viewerId, tx = db) {
   const ids = clubs.map((c) => c.id)
-  const [counts, mine] = await Promise.all([
+  const [counts, mine, stars] = await Promise.all([
     tx.aggregate('fan_club_members', [{ $match: { club_id: { $in: ids }, status: 'active' } }, { $group: { _id: '$club_id', n: { $sum: 1 } } }]),
     viewerId ? tx.find('fan_club_members', { club_id: { $in: ids }, user_id: viewerId }) : [],
+    byId('celebrities', clubs.map((c) => c.celebrity_id), tx),
   ])
   const countOf = new Map(counts.map((x) => [x._id, x.n]))
   return clubs.map((c) => {
@@ -37,6 +38,8 @@ async function shapeClubs(clubs, viewerId, tx = db) {
       id: c.id, name: c.name, description: c.description, rules: c.rules, category: c.category, celebrity_id: c.celebrity_id ?? null, movie_id: c.movie_id ?? null,
       visibility: c.visibility, status: c.status, is_official: Boolean(c.is_official), review_reason: c.review_reason ?? null, created_at: c.created_at,
       member_count: countOf.get(c.id) ?? 0, membership: m ? { role: m.role, status: m.status, permissions: m.permissions } : null, cover_url: publicMediaUrl(c.cover_media_id),
+      // A round picture for lists: the star's photo for a star's club, otherwise the cover.
+      photo_url: publicMediaUrl(stars.get(c.celebrity_id)?.photo_media_id ?? c.cover_media_id),
     }
   })
 }

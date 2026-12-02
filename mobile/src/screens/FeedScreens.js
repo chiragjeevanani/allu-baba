@@ -1,5 +1,5 @@
 import { useNavigation, useRoute } from '@react-navigation/native';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Image,
   KeyboardAvoidingView,
@@ -24,7 +24,6 @@ import {
   Problem,
   Row,
   Status,
-  TextTabs,
   Toggle,
   Txt,
 } from '../components/ui';
@@ -39,75 +38,11 @@ import {
 } from '../hooks';
 import { Alert } from '../lib/alert';
 import { api } from '../lib/api';
-import { openLink } from '../lib/links';
 import { colors } from '../theme';
-import { FanOfTheDayBanner } from './FanOfTheDayScreens';
 
 const renderPost = ({ item }) => <PostCard post={item} />;
 
-function FeedHeader({ feed, setFeed }) {
-  const { t, banners, pick, ready } = useApp();
-  const navigation = useNavigation();
-  const trending = useGet('/posts/trending').data?.items ?? [];
-  const feeds = ready
-    ? ['for_you', 'following', 'latest', 'popular']
-    : ['latest', 'popular'];
-  return (
-    <View>
-      {banners.map(banner => (
-        <Pressable
-          key={banner.id}
-          accessibilityRole={banner.link_url ? 'link' : 'text'}
-          disabled={!banner.link_url}
-          onPress={() => openLink(banner.link_url, t('error.link'))}
-          style={s.banner}
-        >
-          {banner.image_url && (
-            <Image
-              source={{ uri: banner.image_url }}
-              style={s.bannerImage}
-              accessible={false}
-            />
-          )}
-          <Txt kind="label" style={s.bannerText}>
-            {pick(banner, 'title')}
-          </Txt>
-        </Pressable>
-      ))}
-      <FanOfTheDayBanner />
-      <TextTabs
-        options={feeds.map(id => ({ id, name: t(`feed.${id}`) }))}
-        value={feed}
-        onChange={setFeed}
-      />
-      {trending.length > 0 && (
-        <Choices
-          scroll
-          options={trending.map(x => ({ id: x.tag, name: `#${x.tag}` }))}
-          value=""
-          onChange={tag => navigation.navigate('Search', { tag })}
-        />
-      )}
-    </View>
-  );
-}
-
-export function HomeScreen() {
-  const { t, ready } = useApp();
-  const [chosen, setFeed] = useState(null);
-  const guestFeed = ['latest', 'popular'].includes(chosen) ? chosen : 'latest';
-  const feed = ready ? chosen ?? 'for_you' : guestFeed;
-  const result = usePaged('/posts', { feed });
-  return (
-    <PagedList
-      result={result}
-      gap={false}
-      renderItem={renderPost}
-      empty={t(feed === 'following' ? 'feed.emptyFollowing' : 'feed.empty')}
-      header={<FeedHeader feed={feed} setFeed={setFeed} />}
-    />
-  );
-}
+export { HomeScreen } from './HomeScreen';
 
 export function SavedScreen() {
   const { t } = useApp();
@@ -447,7 +382,7 @@ export function CreatePostScreen() {
   const { t, pick } = useApp();
   const navigation = useNavigation();
   const errorText = useErrorText();
-  const { club, movie: startMovie } = useRoute().params ?? {};
+  const { club, movie: startMovie, choose: startWith } = useRoute().params ?? {};
   const [body, setBody] = useState('');
   const [link, setLink] = useState('');
   const [movie, setMovie] = useState(startMovie ?? '');
@@ -488,6 +423,13 @@ export function CreatePostScreen() {
     // One at a time, because the server limits how many uploads it handles at once.
     for (const asset of result.assets ?? []) await upload(asset);
   }
+  // The photo and video buttons on Home open the picker straight away.
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current || !startWith) return;
+    started.current = true;
+    choose(startWith === 'video' ? 'video' : 'photo');
+  });
 
   const publish = useAction(
     () =>

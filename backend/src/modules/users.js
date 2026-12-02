@@ -1,10 +1,10 @@
 import { z } from 'zod'
 import { db, isDuplicate, transaction } from '../db/index.js'
 import { attachMedia, publicMediaUrl, releaseMedia } from '../lib/media.js'
-import { blockedIds, cards, followCounts, VISIBLE_ACCOUNT } from '../lib/people.js'
+import { blockedIds, cards, designationOf, followCounts, VISIBLE_ACCOUNT } from '../lib/people.js'
 import { award, balanceOf, qualifyReferral } from '../lib/points.js'
 import { api } from '../lib/route.js'
-import { audit, badRequest, byId, conflict, httpsUrl, id, like, notFound, pageQuery, paginatePipeline, setting, text, urlAllowed } from '../lib/util.js'
+import { audit, badRequest, byId, conflict, forbidden, httpsUrl, id, like, notFound, pageQuery, paginatePipeline, setting, text, urlAllowed } from '../lib/util.js'
 import { requestOtp, verifyOtp } from './auth.js'
 import { currentSubscription } from './payments.js'
 import { listPosts } from './social.js'
@@ -27,6 +27,7 @@ const profileFields = {
   avatar_media_id: id.nullable(),
   is_private: z.boolean(), show_city: z.boolean(),
   fan_of_celebrity_id: id,
+  designation_id: id.nullable(),
   instagram_url: social(['instagram.com'], 'an Instagram'),
   youtube_url: social(['youtube.com', 'youtu.be'], 'a YouTube'),
 }
@@ -64,6 +65,13 @@ async function saveProfile(tx, userId, body) {
     await releaseMedia(tx, current.avatar_media_id)
   }
   if (body.fan_of_celebrity_id && current.fan_of_celebrity_id !== body.fan_of_celebrity_id) await joinFanClub(tx, userId, body.fan_of_celebrity_id)
+  if (body.designation_id && body.designation_id !== current.designation_id) {
+    const designation = await tx.one('designations', { id: body.designation_id, is_active: true })
+    if (!designation) throw badRequest('Choose a designation from the list.')
+    if (designation.subscribers_only && !(await currentSubscription(userId, tx))) {
+      throw forbidden('Only members with a plan can choose this designation.', 'SUBSCRIPTION_REQUIRED')
+    }
+  }
   const set = Object.fromEntries(Object.keys(profileFields).filter((k) => body[k] !== undefined).map((k) => [k, body[k]]))
   if (set.username) set.username_lower = set.username.toLowerCase()
   if (Object.keys(set).length) {
@@ -74,6 +82,9 @@ async function saveProfile(tx, userId, body) {
       throw e
     }
   }
+  // The star a member is the biggest fan of always stays a favourite.
+  const fanOfId = body.fan_of_celebrity_id ?? current.fan_of_celebrity_id
+  if (body.celebrity_ids && fanOfId) body.celebrity_ids = [...new Set([...body.celebrity_ids, fanOfId])]
   for (const [key, type] of [['celebrity_ids', 'celebrity'], ['movie_ids', 'movie'], ['genre_ids', 'genre']]) {
     if (!body[key]) continue
     await tx.removeMany('user_favourites', { user_id: userId, [`${type}_id`]: { $exists: true, $nin: body[key] } })
@@ -123,7 +134,8 @@ async function me(userId) {
     id: u.id, phone: u.phone, status: u.status, restricted_until: u.restricted_until, onboarded_at: u.onboarded_at, referral_code: u.referral_code, created_at: u.created_at,
     username: p.username, display_name: p.display_name, bio: p.bio, city: p.city, gender: p.gender, avatar_media_id: p.avatar_media_id,
     preferred_language: p.preferred_language, interests: p.interests, is_private: p.is_private, show_city: p.show_city,
-    fan_of_celebrity_id: p.fan_of_celebrity_id, instagram_url: p.instagram_url, youtube_url: p.youtube_url, fan_of: fan, ...favs, ...counts,
+    fan_of_celebrity_id: p.fan_of_celebrity_id, designation_id: p.designation_id ?? null, designation: await designationOf(p.designation_id),
+    instagram_url: p.instagram_url, youtube_url: p.youtube_url, fan_of: fan, ...favs, ...counts,
     posts, follow_requests: requests, unread_notifications: unread, job_category_ids: interests.map((i) => i.category_id),
     roles: roles.map((x) => ({ role: x.role, scopes: x.scopes ?? [] })), deletion_requested_at: deletion?.created_at ?? null,
     avatar_url: publicMediaUrl(p.avatar_media_id), subscription: await currentSubscription(userId), points_balance: await balanceOf(userId),
@@ -249,9 +261,18 @@ async function visiblePeople(viewerId, match = {}) {
   ]
 }
 
-p.get('/profiles', { summary: 'Search for members', query: pageQuery.extend({ q: text(60, 0).optional() }), paginated: true }, async ({ user, query }) => {
+p.get('/designations', { summary: 'What members can call themselves, such as Fan or Fan Area President. Some need a plan.' }, async () => ({
+  items: (await db.find('designations', { is_active: true }, { sort: { sort_order: 1, name: 1 } }))
+    .map((d) => ({ id: d.id, name: d.name, name_te: d.name_te ?? '', name_hi: d.name_hi ?? '', subscribers_only: Boolean(d.subscribers_only) })),
+}))
+
+p.get('/profiles', {
+  summary: 'Search for members, optionally by designation', paginated: true,
+  query: pageQuery.extend({ q: text(60, 0).optional(), designation_id: id.optional() }),
+}, async ({ user, query }) => {
   const q = like(query.q)
-  const pipeline = await visiblePeople(user?.id, q ? { $or: [{ display_name: q }, { username: q }] } : {})
+  const match = { ...(q && { $or: [{ display_name: q }, { username: q }] }), ...(query.designation_id && { designation_id: query.designation_id }) }
+  const pipeline = await visiblePeople(user?.id, match)
   return paginatePipeline('user_profiles', [...pipeline, { $sort: { display_name: 1, user_id: 1 } }, { $project: { user_id: 1 } }], query,
     { map: (rows) => cards(rows.map((x) => x.user_id), user?.id) })
 })

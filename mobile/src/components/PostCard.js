@@ -24,7 +24,8 @@ import { useAction, useFormat, useMemberOnly, useUpdatePost } from '../hooks';
 import { Alert } from '../lib/alert';
 import { api } from '../lib/api';
 import { openLink } from '../lib/links';
-import { colors } from '../theme';
+import { colors, glow } from '../theme';
+import { Pill, Verified } from './brand';
 import { FadeIn, Pop, PopIn, Pressy } from './motion';
 import { Avatar, Icon, IconButton, Poster, Row, Status, Txt } from './ui';
 
@@ -193,7 +194,7 @@ function Photos({ media }) {
 }
 
 function PostCard({ post, detail, club }) {
-  const { t, pick, user } = useApp();
+  const { t, pick, user, ready } = useApp();
   const { ago } = useFormat();
   const navigation = useNavigation();
   const memberOnly = useMemberOnly();
@@ -319,35 +320,62 @@ function PostCard({ post, detail, club }) {
       message: [post.body, post.link_url, 'ALLU BABA']
         .filter(Boolean)
         .join('\n\n'),
-    }).catch(() => {});
+    })
+      .then(result => {
+        if (result.action === Share.dismissedAction) return;
+        api
+          .post(`/posts/${post.id}/shares`)
+          .then(({ share_count }) => updatePost(post.id, () => ({ share_count })))
+          .catch(() => {});
+      })
+      .catch(() => {});
+  const follow = useAction(() => api.put(`/follows/${author.id}`), {
+    refresh: ['/profiles'],
+    onSuccess: ({ status }) =>
+      updatePost(post.id, p => ({ author: { ...p.author, follow_status: status } })),
+  });
+  const canFollow =
+    ready && !post.is_mine && author.follow_status !== 'accepted';
   const openPost = () => navigation.navigate('Post', { id: post.id });
-  const favourite = author.favourite && pick(author.favourite, 'name');
-  const about = [author.city, favourite].filter(Boolean).join(' · ');
+  const designation = author.designation && pick(author.designation, 'name');
   const reactions = Object.keys(EMOJI);
+  const premiumReactions = (post.top_reactions ?? []).some(type => type in ANIMATED);
 
   return (
-    <View style={s.card}>
+    <View style={[s.card, detail && s.cardDetail]}>
       <Row style={s.header}>
         <Pressable
           accessibilityRole="button"
           style={s.author}
           onPress={() => navigation.navigate('Profile', { id: author.id })}
         >
-          <Avatar person={author} size={44} />
+          <View style={s.avatarRing}>
+            <Avatar person={author} size={46} />
+          </View>
           <View style={s.flex}>
-            <Txt kind="label" color={colors.cream} numberOfLines={1}>
-              {author.display_name}
-            </Txt>
+            <Row style={s.nameRow}>
+              <Txt kind="label" color={colors.cream} numberOfLines={1} style={s.shrink}>
+                {author.display_name}
+              </Txt>
+              {author.verified && <Verified size={16} label={t('post.verified')} />}
+            </Row>
             <Txt kind="small" color={colors.muted} numberOfLines={1}>
               @{author.username} · {ago(post.created_at)}
             </Txt>
-            {about ? (
+            {designation ? (
               <Txt kind="small" color={colors.accent} numberOfLines={1}>
-                {about}
+                {designation}
               </Txt>
             ) : null}
           </View>
         </Pressable>
+        {canFollow && (
+          <Pill
+            title={t(author.follow_status === 'pending' ? 'home.requested' : 'post.follow')}
+            busy={follow.isPending}
+            onPress={() => author.follow_status !== 'pending' && memberOnly(() => follow.mutate())}
+          />
+        )}
         <IconButton
           icon="ellipsis-vertical"
           label={t('post.options')}
@@ -389,7 +417,7 @@ function PostCard({ post, detail, club }) {
             numberOfLines={detail ? undefined : 8}
             selectable={detail}
           >
-            {post.body}
+            {highlight(post.body, tag => navigation.navigate('Search', { tag }))}
           </Txt>
         </Pressable>
       ) : null}
@@ -471,12 +499,13 @@ function PostCard({ post, detail, club }) {
             {post.my_reaction ? (
               <AnimatedEmoji type={post.my_reaction} size={20} />
             ) : (
-              <Icon name="heart" size={22} color={colors.muted} />
+              <Icon name="heart" size={22} color={colors.heart} />
             )}
           </Pop>
-          <Txt kind="small" color={colors.muted}>
-            {post.reaction_count}
+          <Txt kind="small" color={colors.cream} style={s.strong}>
+            {compact(post.reaction_count)}
           </Txt>
+          {premiumReactions && <Icon name="crown" size={14} color={colors.accent} />}
         </Pressable>
         <Pressable
           accessibilityRole="button"
@@ -485,33 +514,74 @@ function PostCard({ post, detail, club }) {
           disabled={detail}
           onPress={openPost}
         >
-          <Icon name="message-circle" size={22} color={colors.muted} />
-          <Txt kind="small" color={colors.muted}>
-            {post.comment_count}
+          <Icon name="message-circle" size={21} color={colors.ink} />
+          <Txt kind="small" color={colors.cream}>
+            {compact(post.comment_count)}
           </Txt>
         </Pressable>
-        <View style={s.flex} />
         {/* Sharing would copy the text outside the app, so posts in clubs can't be shared. */}
         {!post.club && (
-          <IconButton
-            icon="share-2"
-            size={21}
-            color={colors.muted}
-            label={t('common.share')}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${t('common.share')}, ${t('post.shares', { n: post.share_count ?? 0 })}`}
+            style={s.action}
             onPress={share}
-          />
+          >
+            <Icon name="forward" size={21} color={colors.ink} />
+            <Txt kind="small" color={colors.cream}>
+              {compact(post.share_count ?? 0)}
+            </Txt>
+          </Pressable>
         )}
         <Pop trigger={post.saved}>
           <IconButton
             icon="bookmark"
             size={21}
-            color={post.saved ? colors.accent : colors.muted}
+            color={post.saved ? colors.accent : colors.ink}
             label={t(post.saved ? 'post.unsave' : 'post.save')}
             onPress={() => memberOnly(toggleSave)}
           />
         </Pop>
+        <View style={s.flex} />
+        {post.top_reactions?.length > 0 && (
+          <View style={s.summary} accessible accessibilityLabel={t('post.react', { n: post.reaction_count })}>
+            {post.top_reactions.map(type => (
+              <Txt key={type} style={s.summaryEmoji}>
+                {EMOJI[type]}
+              </Txt>
+            ))}
+            <Txt kind="small" color={colors.cream} style={s.strong}>
+              +{compact(post.reaction_count)}
+            </Txt>
+          </View>
+        )}
       </Row>
     </View>
+  );
+}
+
+/** 1200 becomes 1.2K, as in the client's designs. */
+export function compact(n = 0) {
+  if (n < 1000) return String(n);
+  if (n < 1000000) return `${(n / 1000).toFixed(n < 10000 ? 1 : 0).replace(/\.0$/, '')}K`;
+  return `${(n / 1000000).toFixed(1).replace(/\.0$/, '')}M`;
+}
+
+/** Shows hashtags and @names in gold. Tapping a hashtag opens its posts. */
+function highlight(text, onTag) {
+  return text.split(/([#@][\p{L}\p{M}\p{N}_.]+)/u).map((part, i) =>
+    /^[#@]/.test(part) && part.length > 1 ? (
+      <Txt
+        key={i}
+        color={colors.accent}
+        style={s.bodyText}
+        onPress={part[0] === '#' ? () => onTag(part.slice(1).toLowerCase()) : undefined}
+      >
+        {part}
+      </Txt>
+    ) : (
+      part
+    ),
   );
 }
 
@@ -521,14 +591,29 @@ const s = StyleSheet.create({
   flex: { flex: 1 },
   strong: { fontWeight: '700' },
   centered: { alignItems: 'center', justifyContent: 'center' },
+  shrink: { flexShrink: 1 },
   card: {
-    backgroundColor: colors.page,
+    marginHorizontal: 12,
+    marginBottom: 14,
     paddingTop: 12,
     paddingBottom: 4,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.line,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+    boxShadow: glow.soft,
   },
-  header: { paddingLeft: 16, gap: 0 },
+  cardDetail: {
+    marginHorizontal: 0,
+    borderRadius: 0,
+    borderWidth: 0,
+    borderBottomWidth: 1,
+    backgroundColor: colors.page,
+    boxShadow: 'none',
+  },
+  header: { paddingLeft: 12, gap: 2 },
+  avatarRing: { borderRadius: 26, borderWidth: 1.5, borderColor: colors.accent },
+  nameRow: { gap: 6 },
   author: {
     flex: 1,
     minHeight: 48,
@@ -557,8 +642,8 @@ const s = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: colors.accentSoft,
   },
-  photos: { gap: 8, paddingHorizontal: 16, paddingBottom: 10 },
-  photo: { backgroundColor: colors.raised, borderRadius: 12 },
+  photos: { gap: 8, paddingHorizontal: 12, paddingBottom: 10 },
+  photo: { backgroundColor: colors.raised, borderRadius: 14 },
   viewer: { flex: 1, backgroundColor: '#000' },
   full: { flex: 1 },
   video: {
@@ -618,13 +703,24 @@ const s = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: colors.accent,
   },
-  actions: { paddingLeft: 8, gap: 4 },
+  actions: { paddingLeft: 6, paddingRight: 10, gap: 0 },
   action: {
-    minWidth: 64,
     minHeight: 48,
-    paddingHorizontal: 8,
+    paddingHorizontal: 7,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
   },
+  summary: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.raised,
+  },
+  summaryEmoji: { fontSize: 14, lineHeight: 19 },
 });

@@ -1,15 +1,16 @@
 import { useEffect } from 'react'
-import { Navigate, NavLink, Outlet, ScrollRestoration, useLocation, useMatches } from 'react-router-dom'
+import { Navigate, NavLink, Outlet, ScrollRestoration, useLocation, useMatches, useNavigate } from 'react-router-dom'
 import { query } from '../api/client'
 import DialogHost from '../components/DialogHost'
 import { FanOfTheDayBanner, LanguageChoice } from '../components/shared'
 import { Avatar, Button, Icon, IconButton, Loading, Press, Problem, Row, Section, Txt } from '../components/ui'
 import { useApp } from '../context/appContext'
-import { useGet, useGoBack, usePaged } from '../hooks'
-import { OnboardingPage } from '../pages/AuthPages'
+import { useGet, useGoBack, useMemberOnly, usePaged } from '../hooks'
+import { OnboardingPage } from '../pages/ProfileForm'
 import { displayClass, video } from '../utils'
 
-const TABS = [['/', 'Home', 'house'], ['/clubs', 'Clubs', 'users-round'], ['/discover', 'Discover', 'compass'], ['/alerts', 'Alerts', 'bell'], ['/me', 'Me', 'user']]
+// Create is the big button in the middle. It opens the post editor.
+const TABS = [['/', 'Home', 'house'], ['/clubs', 'Clubs', 'users-round'], [null, 'Create', 'plus'], ['/discover', 'Discover', 'compass'], ['/me', 'Me', 'user']]
 const MENU = [
   ['/', 'tabs.Home', 'house'], ['/search', 'screen.search', 'search'], ['/clubs', 'tabs.Clubs', 'users-round'], ['/alerts', 'tabs.Alerts', 'bell'], ['/me', 'tabs.Me', 'user'],
   null,
@@ -41,16 +42,28 @@ function AppBar({ title, isTab, isHome, plain }) {
 }
 
 function TabBar({ unread }) {
-  const { t } = useApp()
+  const { t, user, ready } = useApp()
+  const navigate = useNavigate()
+  const memberOnly = useMemberOnly()
   return (
     <nav className="tabbar" aria-label={t('web.menu')}>
-      {TABS.map(([to, name, icon]) => (
-        <NavLink key={to} to={to} end className="tab">
-          <span className="pill"><Icon name={icon} size={22} /></span>
+      {TABS.map(([to, name, icon]) => (to === null ? (
+        <Press key={name} onClick={() => memberOnly(() => navigate('/create'))} className="tab tab-create">
+          <span className="create-ring"><Icon name="plus" size={32} color="accent" /></span>
           <span className="tab-label">{t(`tabs.${name}`)}</span>
-          {name === 'Alerts' && <Badge count={unread} />}
+        </Press>
+      ) : (
+        <NavLink key={to} to={to} end className="tab" aria-label={name === 'Me' && unread ? `${t('tabs.Me')}, ${unread}` : undefined}>
+          <span className="tab-box">
+            <span className="tab-icon">
+              {name === 'Me' && ready ? <span className="tab-me"><Avatar person={user} size={28} /></span> : <Icon name={icon} size={24} />}
+              {name === 'Me' && unread > 0 && <span className="tab-dot" />}
+            </span>
+            <span className="tab-label">{t(`tabs.${name}`)}</span>
+            <span className="tab-underline" />
+          </span>
         </NavLink>
-      ))}
+      )))}
     </nav>
   )
 }
@@ -134,7 +147,8 @@ export default function UserLayout() {
       <a className="skip" href="#content">{t('web.skip')}</a>
       {!onboarding && <Sidebar unread={unread} />}
       <div className={`column layout-${layout}`}>
-        <AppBar title={title} isTab={tab} isHome={pathname === '/' && !onboarding} plain={onboarding} />
+        {/* Home and signing up draw their own headers. */}
+        {!onboarding && pathname !== '/' && <AppBar title={title} isTab={tab} plain={false} />}
         <main id="content" tabIndex={-1} className="main">{onboarding ? <OnboardingPage /> : <Outlet />}</main>
         {tab && <TabBar unread={unread} />}
       </div>

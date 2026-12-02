@@ -131,7 +131,15 @@ export function TextTabs({ options, value, onChange }) {
   )
 }
 
-export function Toggle({ label, hint, value, onChange, disabled }) {
+/** A switch with its label. bare shows only the switch, for rows that show the label themselves. */
+export function Toggle({ label, hint, value, onChange, disabled, bare }) {
+  if (bare) {
+    return (
+      <Press role="switch" aria-checked={value} aria-label={label} disabled={disabled} onClick={() => onChange(!value)} className="bare-toggle">
+        <span className={join('track', value && 'track-on')}><span className="thumb" /></span>
+      </Press>
+    )
+  }
   return (
     <Press role="switch" aria-checked={value} disabled={disabled} onClick={() => onChange(!value)} className="row toggle">
       <span className="flex">

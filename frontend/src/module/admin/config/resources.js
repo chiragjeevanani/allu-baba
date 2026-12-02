@@ -70,6 +70,13 @@ export const RESOURCES = {
       { name: 'movie_id', label: 'Related movie', type: 'remote', source: from('movies'), nullable: true, hint: 'Links this release to fan posts about the movie.' },
       { name: 'synopsis', label: 'Short synopsis', type: 'textarea', max: 1000 }, { name: 'poster_media_id', label: 'Poster', type: 'media', nullable: true }, rights, featured, active],
   },
+  designations: {
+    title: 'Designations', one: 'designation',
+    description: 'What members call themselves when they sign up, such as Fan or Fan Area President. Options marked "Plan only" can only be chosen by members with a plan.',
+    columns: [c('name', 'Name'), c('name_te', 'Telugu name'), c('name_hi', 'Hindi name'), c('subscribers_only', 'Plan only', 'bool'), c('sort_order', 'Position', 'number'), live],
+    fields: [{ ...name, max: 60 }, { ...nameTe, max: 60 }, { name: 'name_hi', label: 'Name in Hindi', max: 60 },
+      { name: 'subscribers_only', label: 'Only members with a plan can choose this', type: 'checkbox', hint: 'Use this for President and Leader titles.' }, order, active],
+  },
   'job-categories': { title: 'Job categories', one: 'category', columns: [c('name', 'Name'), c('name_te', 'Telugu name'), live], fields: [name, nameTe, active] },
   'news-sources': {
     title: 'Approved news sources', one: 'source', editPermission: 'news_publish', description: 'News can only link to the sources on this list.',
@@ -117,6 +124,7 @@ export const RESOURCES = {
       { name: 'can_post_in_clubs', label: 'Can post in fan clubs', type: 'checkbox', initial: true },
       { name: 'animated_reactions', label: 'Can use animated reactions', type: 'checkbox', initial: true },
       { name: 'can_hide_club_posts', label: 'Can hide posts in fan clubs (super members)', type: 'checkbox', hint: 'Hidden posts are recorded. The author can appeal and club admins can bring them back.' },
+      { name: 'verified_badge', label: 'Verified fan tag next to their name', type: 'checkbox', initial: true },
       { name: 'terms', label: 'Terms, including renewal, cancellation and refunds', type: 'textarea', max: 2000 }, order, { ...active, label: 'On sale', initial: false }],
   },
   'fotd-slots': {

@@ -52,8 +52,12 @@ r.get('/admin/dashboard', { summary: 'Work waiting in the queues you can access.
 // ── Users and roles ──
 const maskPhone = (phone) => (phone ? `${phone.slice(0, 3)}••••••${phone.slice(-4)}` : null)
 
-r.get('/admin/users', { summary: 'Search members by name, username or full phone number', permission: 'users', query: pageQuery.extend({ q: text(80, 0).optional(), status: text(20, 0).optional() }), paginated: true }, async ({ query }) => {
+r.get('/admin/users', {
+  summary: 'Search members by name, username or full phone number, and filter by status or designation', permission: 'users', paginated: true,
+  query: pageQuery.extend({ q: text(80, 0).optional(), status: text(20, 0).optional(), designation_id: id.optional() }),
+}, async ({ query }) => {
   const match = where({ status: query.status })
+  if (query.designation_id) match.$and = [{ id: { $in: await db.distinct('user_profiles', 'user_id', { designation_id: query.designation_id }) } }]
   if (/^\+\d{8,15}$/.test(query.q ?? '')) match.phone = query.q
   else if (query.q) {
     const q = like(query.q)
@@ -63,11 +67,13 @@ r.get('/admin/users', { summary: 'Search members by name, username or full phone
     map: async (rows) => {
       const ids = rows.map((u) => u.id)
       const [profiles, roles] = await Promise.all([db.find('user_profiles', { user_id: { $in: ids } }), db.find('user_roles', { user_id: { $in: ids } })])
+      const designations = await byId('designations', profiles.map((p) => p.designation_id))
       return Promise.all(rows.map(async (u) => {
         const p = profiles.find((x) => x.user_id === u.id) ?? {}
         return {
           id: u.id, phone: maskPhone(u.phone), status: u.status, status_reason: u.status_reason ?? null, restricted_until: u.restricted_until ?? null,
           onboarded_at: u.onboarded_at ?? null, created_at: u.created_at, username: p.username, display_name: p.display_name, city: p.city, bio: p.bio,
+          designation: designations.get(p.designation_id)?.name ?? null,
           roles: roles.filter((x) => x.user_id === u.id).map((x) => ({ role: x.role, scopes: x.scopes ?? [] })),
           report_count: await db.count('reports', { subject_user_id: u.id }),
         }

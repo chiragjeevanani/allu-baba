@@ -1,60 +1,16 @@
 import { Alert } from '@app/lib/alert'
 import { useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { api, query } from '../api/client'
+import { api } from '../api/client'
 import PagedList from '../components/PagedList'
 import PostCard from '../components/PostCard'
-import { FanOfTheDayBanner, PersonRow } from '../components/shared'
-import { Avatar, Button, Choices, Field, FileButton, IconButton, Loading, Notice, Page, Press, Problem, Row, Status, TextTabs, Toggle, Txt } from '../components/ui'
+import { PersonRow } from '../components/shared'
+import { Avatar, Button, Choices, Field, FileButton, IconButton, Loading, Notice, Page, Press, Problem, Row, Status, Toggle, Txt } from '../components/ui'
 import { useApp } from '../context/appContext'
 import { useAction, useDelayed, useErrorText, useFormat, useGet, useGoBack, useMemberOnly, usePaged } from '../hooks'
 import { shrinkPhoto } from '../utils'
 
 const renderPost = (post) => <PostCard post={post} />
-
-function Banner({ banner }) {
-  const { pick } = useApp()
-  const content = (
-    <>
-      {banner.image_url && <img src={banner.image_url} alt="" className="banner-image" />}
-      <Txt kind="label" className="banner-text">{pick(banner, 'title')}</Txt>
-    </>
-  )
-  return banner.link_url ? <Press href={banner.link_url} className="banner">{content}</Press> : <div className="banner">{content}</div>
-}
-
-function FeedHeader({ feed, setFeed }) {
-  const { t, banners, ready } = useApp()
-  const navigate = useNavigate()
-  const trending = useGet('/posts/trending').data?.items ?? []
-  const feeds = ready ? ['for_you', 'following', 'latest', 'popular'] : ['latest', 'popular']
-  return (
-    <div>
-      {banners.map((banner) => <Banner key={banner.id} banner={banner} />)}
-      {/* The side panel shows these on very wide screens. */}
-      <div className="without-rail"><FanOfTheDayBanner /></div>
-      <TextTabs options={feeds.map((id) => ({ id, name: t(`feed.${id}`) }))} value={feed} onChange={setFeed} />
-      {trending.length > 0 && (
-        <div className="without-rail">
-          <Choices scroll options={trending.map((x) => ({ id: x.tag, name: `#${x.tag}` }))} value="" onChange={(tag) => navigate(`/search${query({ tag })}`)} />
-        </div>
-      )}
-    </div>
-  )
-}
-
-export function HomePage() {
-  const { t, ready } = useApp()
-  // Kept in the address, so going back to Home shows the same feed.
-  const [params, setParams] = useSearchParams()
-  const chosen = params.get('feed')
-  const allowed = ready ? ['for_you', 'following', 'latest', 'popular'] : ['latest', 'popular']
-  const feed = allowed.includes(chosen) ? chosen : allowed[0]
-  return (
-    <PagedList result={usePaged('/posts', { feed })} gap={false} renderItem={renderPost} empty={t(feed === 'following' ? 'feed.emptyFollowing' : 'feed.empty')}
-      header={<FeedHeader feed={feed} setFeed={(next) => setParams({ feed: next }, { replace: true })} />} />
-  )
-}
 
 export function SavedPage() {
   const { t } = useApp()

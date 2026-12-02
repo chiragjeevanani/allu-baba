@@ -2,7 +2,7 @@ import { Link, useParams } from 'react-router-dom'
 import { api } from '../api/client'
 import ListPage from '../components/ListPage'
 import { options } from '../config/resources'
-import { useAuth } from '../hooks'
+import { useAuth, useGet } from '../hooks'
 import { dateTime, label } from '../utils/format'
 
 const reason = { name: 'reason', label: 'Reason', type: 'textarea', required: true, max: 500, hint: 'Saved in the audit log. Members may see it.' }
@@ -13,6 +13,7 @@ const permissions = {
 
 export function UsersPage() {
   const { can, user } = useAuth()
+  const designations = useGet('/designations').data?.items ?? []
   const roleFields = [
     { name: 'roles', label: 'Staff roles', type: 'checks', options: options('moderator', 'editor', 'super_admin') },
     { name: 'scopes', label: 'Areas the editor can manage', type: 'checks', options: [{ id: 'news', name: 'News' }, { id: 'movies', name: 'Movies and stars' }, { id: 'ott', name: 'OTT' }, { id: 'discovery', name: 'YouTube and TV' }], showIf: (v) => v.roles.includes('editor') },
@@ -20,9 +21,11 @@ export function UsersPage() {
   ]
   return (
     <ListPage title="Members" description="Phone numbers are partly hidden. To find someone by phone, enter the full number, such as +919876543210." path="/admin/users"
-      search="Search by name, username or full phone number" filters={[{ name: 'status', label: 'Status', options: ['active', 'restricted', 'suspended', 'deleted'] }]}
+      search="Search by name, username or full phone number" filters={[{ name: 'status', label: 'Status', options: ['active', 'restricted', 'suspended', 'deleted'] },
+        { name: 'designation_id', label: 'Designation', options: designations.map((d) => d.id), names: Object.fromEntries(designations.map((d) => [d.id, d.name])) }]}
       columns={[
         { key: 'display_name', label: 'Member', render: (u) => <><strong>{u.display_name || 'Not set up yet'}</strong><br /><small>@{u.username}</small></> },
+        { key: 'designation', label: 'Designation', render: (u) => u.designation ?? '–' },
         { key: 'phone', label: 'Phone' }, { key: 'roles', label: 'Staff roles', render: (u) => u.roles.map((r) => label(r.role)).join(', ') || '–' },
         { key: 'report_count', label: 'Reports', type: 'number' }, { key: 'status', label: 'Status', type: 'status' }, { key: 'created_at', label: 'Joined', type: 'date' },
       ]}

@@ -232,6 +232,52 @@ async function seed() {
   console.log('Demo data added. Sign in as +919000000001 (Super Admin), 2 (moderator), 3 (editor), or 11 and 12 (fans). The code is 123456.')
 }
 
+/**
+ * Demo data for the redesign the client sent on 2 Dec 2026: banners on Home, designations, more directors and a
+ * photo post. Safe to run again, so it also updates a database that already has the first demo data.
+ */
+async function seedRedesign() {
+  const admin = await db.one('users', { phone: '+919000000001' })
+  if (!admin || await db.exists('app_settings', { key: 'demo_redesign_seeded' })) return
+  const user = async (phone) => (await db.one('users', { phone })).id
+  const [asha, kiran] = [await user('+919000000011'), await user('+919000000012')]
+  const image = async (owner, purpose, name) => {
+    const media = await saveUpload(owner, purpose, await art(name))
+    await db.update('media_assets', { id: media.id }, { $set: { status: 'attached' } })
+    return media.id
+  }
+  const designation = async (key) => (await db.one('designations', { key }))?.id ?? null
+  await db.update('user_profiles', { user_id: asha }, { $set: { designation_id: await designation('fan_area_president') } })
+  await db.update('user_profiles', { user_id: kiran }, { $set: { designation_id: await designation('fan') } })
+
+  // Two more directors, for "Fav Star Director" when signing up.
+  for (const [name, nameTe] of [['K. Satya Murthy', 'కె. సత్య మూర్తి'], ['Vamsi Rao', 'వంశీ రావు']]) {
+    await db.insertIfNew('celebrities', { name }, { name_te: nameTe, profession: 'director', bio: 'Fictional person used for demos.', photo_media_id: null, image_rights: '', is_active: true })
+  }
+
+  // Banners at the top of Home. Admins change these in Settings, Banners.
+  const banners = [['Godavari Storm in cinemas now', 'గోదావరి తుఫాన్ ఇప్పుడు థియేటర్లలో', 'storm'], ['First Day First Show', 'ఫస్ట్ డే ఫస్ట్ షో', 'crowd'], ['Meet the stars', 'తారలను కలవండి', 'actor']]
+  for (const [i, [title, titleTe, picture]] of banners.entries()) {
+    await db.insert('banners', { title, title_te: titleTe, link_url: null, media_id: await image(admin, 'catalogue', picture), starts_at: null, ends_at: null, is_active: true, sort_order: i + 1 })
+  }
+
+  // A photo post, so Home shows how pictures look.
+  const club = await db.one('fan_clubs', { name: 'First Day First Show' })
+  const storm = await db.one('movies', { title: 'Godavari Storm' })
+  const post = await db.insert('posts', {
+    author_id: kiran, kind: 'photo', body: 'Housefull at the first show! The crowd went wild. #GodavariStorm #FDFS', club_id: null, movie_id: storm?.id ?? null,
+    celebrity_id: null, link_url: null, is_announcement: false, status: 'published', moderation_note: null, created_at: new Date(Date.now() - 10 * 60_000),
+  })
+  await db.insert('post_media', { post_id: post.id, media_id: await image(kiran, 'post', 'crowd'), sort_order: 0 })
+  for (const tag of ['godavaristorm', 'fdfs']) await db.insertIfNew('post_hashtags', { post_id: post.id, tag }, {})
+  await db.insertIfNew('reactions', { user_id: asha, post_id: post.id, comment_id: null }, { type: 'fire' })
+  await db.insertIfNew('post_shares', { post_id: post.id, user_id: asha }, {})
+  if (club) await db.insertIfNew('post_shares', { post_id: post.id, user_id: admin.id }, {})
+  await db.insert('app_settings', { key: 'demo_redesign_seeded', value: true, description: 'Demo data for the redesign has been added', is_public: false })
+  console.log('Demo data for the redesign added.')
+}
+
 await seed()
+await seedRedesign()
 await close()
 process.exit(0)

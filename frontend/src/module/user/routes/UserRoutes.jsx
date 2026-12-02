@@ -9,7 +9,9 @@ import * as Clubs from '../pages/ClubPages'
 import * as Fotd from '../pages/FanOfTheDayPages'
 import * as Feed from '../pages/FeedPages'
 import * as Jobs from '../pages/JobPages'
+import { HomePage } from '../pages/HomePage'
 import * as Profiles from '../pages/ProfilePages'
+import { EditProfilePage } from '../pages/ProfileForm'
 
 function NotFound() {
   const { t } = useApp()
@@ -27,10 +29,10 @@ const grid = { layout: 'grid' }
 const split = { layout: 'split' }
 const member = { member: true }
 const ROUTES = [
-  ['/', <Feed.HomePage />, 'ALLU BABA', { tab: true, ...feed }],
+  ['/', <HomePage />, 'ALLU BABA', { tab: true, ...feed }],
   ['/clubs', <Clubs.ClubsPage />, 'tabs.Clubs', { tab: true, ...grid }],
   ['/discover', <Cinema.DiscoverPage />, 'tabs.Discover', { tab: true, ...grid }],
-  ['/alerts', <Account.NotificationsPage />, 'tabs.Alerts', { tab: true, ...feed }],
+  ['/alerts', <Account.NotificationsPage />, 'tabs.Alerts', feed],
   ['/me', <Profiles.MePage />, 'tabs.Me', { tab: true, ...feed }],
   ['/login', <LoginPage />, 'ALLU BABA'],
 
@@ -43,7 +45,7 @@ const ROUTES = [
   ['/u/:id', <Profiles.ProfilePage />, 'screen.profile', feed],
   ['/u/:id/followers', <Profiles.PeoplePage key="followers" kind="followers" />, 'screen.people', feed],
   ['/u/:id/following', <Profiles.PeoplePage key="following" kind="following" />, 'screen.people', feed],
-  ['/me/edit', <Profiles.EditProfilePage />, 'profile.edit', member],
+  ['/me/edit', <EditProfilePage />, 'profile.edit', member],
   ['/me/requests', <Profiles.FollowRequestsPage />, 'profile.requests', { ...member, ...feed }],
   ['/me/blocked', <Profiles.BlockedPage />, 'people.blocked', { ...member, ...feed }],
 
