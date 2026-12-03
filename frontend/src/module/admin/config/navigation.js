@@ -16,7 +16,7 @@ export const SECTIONS = [
   { title: 'Members', icon: Users, items: [
     { path: 'users', label: 'Members', permission: 'users' },
     { path: 'deletions', label: 'Deletion requests', permission: 'users' },
-    { path: 'designations', label: 'Designations', permission: 'settings' },
+    { path: 'designations', label: 'Designations', permission: 'settings', resource: true },
   ] },
   { title: 'Fan clubs', icon: UsersRound, items: [
     { path: 'clubs', label: 'Clubs', permission: 'clubs' },
