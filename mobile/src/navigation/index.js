@@ -9,6 +9,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useQueryClient } from '@tanstack/react-query';
 import React, { useEffect, useRef } from 'react';
 import { StyleSheet, View } from 'react-native';
+import { api } from '../lib/api';
 import { AppHeader, AppTabBar } from '../components/bars';
 import { reduceMotion } from '../components/motion';
 import DialogHost from '../components/DialogHost';
@@ -131,6 +132,8 @@ function Tabs() {
       screenOptions={{
         header: appHeader,
         animation: reduceMotion() ? 'none' : 'shift',
+        // Tabs that are out of sight stop re-rendering, so the visible one stays smooth.
+        freezeOnBlur: true,
       }}
     >
       {TABS.map(([name, component, icon]) => (
@@ -202,10 +205,25 @@ export default function Navigation() {
 
   // Screens stay open underneath others, so their data can go out of date, for example after paying.
   // Moving between screens refreshes anything on screen that is older than its stale time.
+  // It waits until the slide (about 350 ms) has finished, so network replies don't interrupt the animation.
+  const refresh = useRef(null);
   const changed = () => {
     openPending();
-    queryClient.refetchQueries({ type: 'active', stale: true });
+    clearTimeout(refresh.current);
+    refresh.current = setTimeout(
+      () => queryClient.refetchQueries({ type: 'active', stale: true }),
+      450,
+    );
   };
+  useEffect(() => () => clearTimeout(refresh.current), []);
+
+  // Loads the Clubs and Book Tickets tabs in the background, so they open without a spinner.
+  useEffect(() => {
+    if (status !== 'guest' && status !== 'signed_in') return;
+    for (const path of ['/club-categories', '/tickets/cities']) {
+      queryClient.prefetchQuery({ queryKey: ['get', path], queryFn: () => api.get(path), staleTime: 60_000 });
+    }
+  }, [status, queryClient]);
 
   if (status === 'loading') return <Loading />;
   if (status === 'error') {
@@ -227,7 +245,9 @@ export default function Navigation() {
       <Stack.Navigator
         screenOptions={{
           header: appHeader,
-          animation: reduceMotion() ? 'none' : 'slide_from_right',
+          // A longer, eased slide with the screen underneath moving a little too, the same on Android and iOS.
+          animation: reduceMotion() ? 'none' : 'ios_from_right',
+          freezeOnBlur: true,
         }}
       >
         {onboarding ? (

@@ -1,9 +1,10 @@
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { useQueryClient } from '@tanstack/react-query';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Share, StyleSheet, View } from 'react-native';
 import PagedList from '../components/PagedList';
-import { CountUp, PopIn, Pressy } from '../components/motion';
+import { CountUp, Pressy } from '../components/motion';
+import PaymentProgress from '../components/PaymentProgress';
 import {
   Button,
   Choices,
@@ -23,6 +24,7 @@ import { useApp } from '../context/AppContext';
 import { useAction, useFormat, useGet, usePaged } from '../hooks';
 import { Alert } from '../lib/alert';
 import { api, uniqueKey } from '../lib/api';
+import { openCheckout } from '../lib/checkout';
 import { openLink } from '../lib/links';
 import { colors } from '../theme';
 import { CodeField, LanguageChoice, useCountdown } from './AuthScreens';
@@ -32,7 +34,7 @@ import { openPayment } from './FanOfTheDayScreens';
 
 /** Only the server decides whether a payment worked, never the checkout page. */
 export function PaymentScreen() {
-  const { t, loadUser } = useApp();
+  const { t, loadUser, user } = useApp();
   const { money } = useFormat();
   const navigation = useNavigation();
   const queryClient = useQueryClient();
@@ -49,12 +51,20 @@ export function PaymentScreen() {
   const status = payment?.status;
   const opened = useRef(false);
 
-  useEffect(() => {
-    if (url && !opened.current) {
-      opened.current = true;
-      openLink(url, t('error.link'));
+  // Razorpay Checkout opens inside the app. Test payments without Razorpay use a web page instead.
+  const pay = useCallback(() => {
+    if (payment?.checkout) {
+      openCheckout(payment.checkout, user).then(refetch, refetch);
+    } else {
+      const link = payment?.checkout_url ?? url;
+      if (link) openLink(link, t('error.link'));
     }
-  }, [url, t]);
+  }, [payment, user, url, refetch, t]);
+  useEffect(() => {
+    if (opened.current || status !== 'pending') return;
+    opened.current = true;
+    pay();
+  }, [status, pay]);
   useEffect(() => {
     const listener = AppState.addEventListener(
       'change',
@@ -80,25 +90,23 @@ export function PaymentScreen() {
   }, [status, id, queryClient, loadUser]);
 
   const waiting = ['created', 'pending'].includes(status);
-  const checkout = payment?.checkout_url;
+  const canPay = Boolean(payment?.checkout || payment?.checkout_url);
   return (
-    <Page result={result}>
+    <Page result={result} style={s.paymentPage}>
       {payment && (
         <>
-          {/* A paid payment gets a tick that pops in. */}
-          {status === 'paid' && (
-            <PopIn from={0.3} style={s.tick}>
-              <Icon name="check" size={40} color={colors.onAccent} />
-            </PopIn>
-          )}
-          <Txt kind="title" accessibilityRole="header">
-            {money(payment.amount)}
-          </Txt>
-          <Status value={status} />
+          {/* A ring turns while the payment is confirmed, then becomes a tick or a cross. */}
+          <PaymentProgress status={status} label={t(`status.${status}`)} />
+          <View style={s.paymentText}>
+            <Txt kind="title" accessibilityRole="header" style={s.centered}>
+              {money(payment.amount)}
+            </Txt>
+            <Status value={status} />
+          </View>
           {payment.under_review ? (
             <Notice>{t('payments.review')}</Notice>
           ) : (
-            <Txt>
+            <Txt style={s.centered}>
               {t(
                 waiting
                   ? 'payments.waiting'
@@ -108,12 +116,12 @@ export function PaymentScreen() {
               )}
             </Txt>
           )}
-          {waiting && checkout && (
+          {waiting && canPay && (
             <Button
               kind="gold"
-              icon="external-link"
-              title={t('payments.open')}
-              onPress={() => openLink(checkout, t('error.link'))}
+              icon={payment.checkout ? 'wallet' : 'external-link'}
+              title={t(payment.checkout ? 'payments.pay' : 'payments.open')}
+              onPress={pay}
             />
           )}
           {waiting && (
@@ -252,6 +260,7 @@ export function MembershipScreen() {
 export function PaymentsScreen() {
   const { t } = useApp();
   const { money, date } = useFormat();
+  const navigation = useNavigation();
   return (
     <PagedList
       result={usePaged('/payments')}
@@ -283,6 +292,14 @@ export function PaymentsScreen() {
             <Txt kind="small" color={colors.muted} selectable>
               {item.reference}
             </Txt>
+          )}
+          {item.can_pay && (
+            <Button
+              kind="gold"
+              icon="wallet"
+              title={t('payments.pay')}
+              onPress={() => navigation.navigate('Payment', { id: item.id })}
+            />
           )}
         </View>
       )}
@@ -931,14 +948,10 @@ const s = StyleSheet.create({
     borderRadius: 10,
   },
   code: { letterSpacing: 3 },
-  tick: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.good,
-  },
+  // The Payment screen sits in the middle of the screen.
+  paymentPage: { flexGrow: 1, justifyContent: 'center', gap: 20 },
+  paymentText: { alignItems: 'center', gap: 6 },
+  centered: { textAlign: 'center' },
   notification: {
     padding: 16,
     gap: 2,

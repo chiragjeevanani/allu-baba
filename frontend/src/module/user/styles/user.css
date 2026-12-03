@@ -959,3 +959,22 @@
     .login { max-width: 480px; margin: 0 auto; }
   }
 }
+
+/* ── The Payment page: a ring that turns while the payment is confirmed, then a tick or a cross (3 Dec 2026). Matches PaymentProgress.js in the app. ── */
+.web {
+  .payment-page { justify-content: center; min-height: calc(100dvh - 160px); gap: 20px; }
+  .payment-text { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .payment-progress {
+    position: relative; display: flex; align-self: center; align-items: center; justify-content: center; width: 112px; height: 112px; border-radius: 56px;
+    &::before { content: ''; position: absolute; inset: 0; border-radius: inherit; border: 6px solid var(--accentSoft); }
+  }
+  .payment-waiting::before { border-top-color: var(--accent); border-right-color: var(--accent); animation: payment-turn 1.1s linear infinite; }
+  .payment-done, .payment-failed {
+    animation: user-pop-in .6s var(--spring) both;
+    &::before { inset: -6px; border-color: currentColor; animation: payment-ripple .9s cubic-bezier(.2, .7, .3, 1) both; }
+  }
+  .payment-done { background: var(--good); color: var(--good); }
+  .payment-failed { background: var(--bad); color: var(--bad); }
+}
+@keyframes payment-turn { to { rotate: 360deg; } }
+@keyframes payment-ripple { from { opacity: .7; scale: 1; } to { opacity: 0; scale: 1.6; } }

@@ -67,7 +67,14 @@ async function startPayment(user, key, purpose, prepare) {
     throw e
   }
 }
-const publicPayment = (p) => ({ payment_id: p.id, status: p.status, amount: p.amount, currency: p.currency, checkout_url: p.status === 'pending' ? p.checkout_url : null })
+/** What the app or website needs to open Razorpay Checkout for a pending order. The key id is public; the secret never leaves the server. */
+const checkoutFor = (p) => (p.status === 'pending' && p.provider === 'razorpay' && p.provider_order_id?.startsWith('order_')
+  ? { provider: 'razorpay', key: config.RAZORPAY_KEY_ID, order_id: p.provider_order_id, amount: p.amount, currency: p.currency }
+  : null)
+const publicPayment = (p) => ({
+  payment_id: p.id, status: p.status, amount: p.amount, currency: p.currency,
+  checkout_url: p.status === 'pending' ? p.checkout_url : null, checkout: checkoutFor(p),
+})
 
 // ── Applying gateway events ──
 const flag = (tx, paymentId, message) => tx.update('payments', { id: paymentId }, { $set: { exception: message } })
@@ -233,7 +240,7 @@ async function paymentDetails(payments, tx = db) {
     const sub = subs.find((s) => s.payment_id === p.id)
     const booking = bookings.find((b) => b.payment_id === p.id)
     const refund = refunds.find((x) => x.payment_id === p.id)
-    return [p.id, { item: plans.get(sub?.plan_id)?.name ?? slots.get(booking?.slot_id)?.slot_date ?? null, refund, refund_status: refund?.status ?? null }]
+    return [p.id, { item: plans.get(sub?.plan_id)?.name ?? slots.get(booking?.slot_id)?.slot_date ?? null, refund, refund_status: refund?.status ?? null, booking }]
   }))
 }
 
@@ -244,13 +251,39 @@ r.get('/payments', { summary: 'Your payment history', auth: 'user', query: pageQ
       return rows.map((p) => ({
         id: p.id, purpose: p.purpose, amount: p.amount, currency: p.currency, status: p.status, paid_at: p.paid_at, created_at: p.created_at,
         reference: p.provider_payment_id, under_review: p.exception != null, refund_status: details.get(p.id).refund_status, item: details.get(p.id).item,
+        // A Fan of the Day payment can only be finished while its slot is still held.
+        can_pay: p.status === 'pending' && (p.purpose !== 'fan_of_day' || (details.get(p.id).booking?.status === 'held' && details.get(p.id).booking.hold_expires_at > new Date())),
       }))
     },
   }))
 
+/**
+ * While a payment is pending, asks the gateway for its status with the server's own key, so a payment is confirmed
+ * even when the webhook is late or not set up. At most once every 3 seconds per payment.
+ */
+const lastCheck = new Map()
+async function checkWithGateway(row) {
+  if (row.status !== 'pending' || !row.provider_order_id || row.provider !== 'razorpay' || config.PAYMENT_PROVIDER !== 'razorpay') {
+    lastCheck.delete(row.id)
+    return row
+  }
+  if (Date.now() - (lastCheck.get(row.id) ?? 0) < 3000) return row
+  lastCheck.set(row.id, Date.now())
+  try {
+    const event = await gateway().fetchOrder(row.provider_order_id)
+    if (event.type === 'ignored') return row
+    await applyEvent('razorpay', event)
+    return await db.one('payments', { id: row.id })
+  } catch (error) {
+    log('warn', 'checking a payment with the gateway failed', { payment: row.id, error: error.message })
+    return row
+  }
+}
+
 r.get('/payments/:id', { summary: 'Check the confirmed status of one payment. Use this after checkout, not the gateway page.', auth: 'user', params: idParams }, async ({ user, params }) => {
-  const row = await db.one('payments', { id: params.id, user_id: user.id })
-  if (!row) throw notFound('Payment')
+  const found = await db.one('payments', { id: params.id, user_id: user.id })
+  if (!found) throw notFound('Payment')
+  const row = await checkWithGateway(found)
   return { ...publicPayment(row), purpose: row.purpose, under_review: Boolean(row.exception) }
 })
 
@@ -401,6 +434,7 @@ f.get('/fan-of-the-day/bookings', { summary: 'Your bookings', auth: 'member', qu
           slot_date: slot?.slot_date, label: slot?.label, starts_at: slot?.starts_at, ends_at: slot?.ends_at,
           status: b.status === 'held' && !holding ? 'lapsed' : b.status,
           checkout_url: holding && payment?.status === 'pending' ? payment.checkout_url : null,
+          can_pay: Boolean(holding && payment?.status === 'pending'),
           refund_status: refunds.find((x) => x.payment_id === b.payment_id)?.status ?? null,
         }
       })

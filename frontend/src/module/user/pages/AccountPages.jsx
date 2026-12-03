@@ -1,7 +1,8 @@
 import { Alert } from '@app/lib/alert'
 import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { openCheckout } from '../api/checkout'
 import { api, uniqueKey } from '../api/client'
 import PagedList from '../components/PagedList'
 import { CodeField, LanguageChoice } from '../components/shared'
@@ -15,12 +16,13 @@ import { notificationTarget, shareText } from '../utils'
 
 /** Only the server decides whether a payment worked, never the checkout page. */
 export function PaymentPage() {
-  const { t, loadUser } = useApp()
+  const { t, loadUser, user } = useApp()
   const { money } = useFormat()
   const goBack = useGoBack()
   const queryClient = useQueryClient()
   const { id } = useParams()
-  // Browsers block pages that open by themselves, so the member opens the payment page with the button.
+  // Razorpay Checkout opens on this page by itself. Test payments without Razorpay open a separate page from the button,
+  // because browsers block pages that open by themselves.
   const result = useGet(`/payments/${id}`, {
     staleTime: 0,
     refetchInterval: (q) => (!q.state.data || ['created', 'pending'].includes(q.state.data.status) ? 4000 : false),
@@ -36,17 +38,36 @@ export function PaymentPage() {
     loadUser().catch(() => {})
   }, [status, id, queryClient, loadUser])
 
+  const { refetch } = result
+  const pay = useCallback(() => {
+    if (payment?.checkout) openCheckout(payment.checkout, user).then(() => refetch(), () => refetch())
+  }, [payment, user, refetch])
+  const opened = useRef(false)
+  useEffect(() => {
+    if (opened.current || status !== 'pending' || !payment?.checkout) return
+    opened.current = true
+    pay()
+  }, [status, payment, pay])
+
   const waiting = ['created', 'pending'].includes(status)
   return (
-    <Page result={result}>
+    <Page result={result} className="payment-page">
       {payment && (
         <>
-          {status === 'paid' && <span className="tick"><Icon name="check" size={40} color="onAccent" /></span>}
-          <Txt kind="title" as="h1">{money(payment.amount)}</Txt>
-          <div aria-live="polite"><Status value={status} /></div>
+          {/* A ring turns while the payment is confirmed, then becomes a tick or a cross. Matches PaymentProgress in the app. */}
+          <div className={`payment-progress ${waiting ? 'payment-waiting' : ['paid', 'refunded'].includes(status) ? 'payment-done' : 'payment-failed'}`}
+            role="progressbar" aria-busy={waiting} aria-label={t(`status.${status}`)}>
+            {waiting ? <Icon name="wallet" size={38} color="accent" />
+              : <Icon name={['paid', 'refunded'].includes(status) ? 'check' : 'x'} size={56} color="onAccent" />}
+          </div>
+          <div className="payment-text">
+            <Txt kind="title" as="h1">{money(payment.amount)}</Txt>
+            <div aria-live="polite"><Status value={status} /></div>
+          </div>
           {payment.under_review ? <Notice>{t('payments.review')}</Notice>
-            : <Txt>{t(waiting ? 'payments.waiting' : status === 'paid' ? 'payments.done' : 'payments.notDone')}</Txt>}
-          {waiting && payment.checkout_url && <Button kind="gold" icon="external-link" title={t('payments.open')} href={payment.checkout_url} />}
+            : <Txt className="centered">{t(waiting ? 'payments.waiting' : status === 'paid' ? 'payments.done' : 'payments.notDone')}</Txt>}
+          {waiting && payment.checkout && <Button kind="gold" icon="wallet" title={t('payments.pay')} onClick={pay} />}
+          {waiting && !payment.checkout && payment.checkout_url && <Button kind="gold" icon="external-link" title={t('payments.open')} href={payment.checkout_url} />}
           {waiting && <Button kind="secondary" icon="refresh-cw" title={t('payments.check')} busy={result.isRefetching} onClick={() => result.refetch()} />}
           <Button kind="secondary" title={t('common.close')} onClick={goBack} />
         </>
@@ -126,6 +147,7 @@ export function PaymentsPage() {
         {item.under_review && <Txt color="wait">{t('payments.review')}</Txt>}
         {item.refund_status && <Txt kind="small">{t('payments.refund', { status: t(`status.${item.refund_status}`) })}</Txt>}
         {item.reference && <Txt kind="small" color="muted">{item.reference}</Txt>}
+        {item.can_pay && <Button kind="gold" icon="wallet" title={t('payments.pay')} to={`/payments/${item.id}`} />}
       </div>
     )} />
   )

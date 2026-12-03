@@ -191,7 +191,7 @@ export function BookSlotScreen() {
     {
       refresh: ['/fan-of-the-day', '/payments'],
       onSuccess: result => {
-        if (result.checkout_url) openPayment(navigation, result);
+        if (result.checkout || result.checkout_url) openPayment(navigation, result);
         else navigation.replace('Bookings');
       },
     },
@@ -273,15 +273,12 @@ export function BookingsScreen() {
               })}
             </Txt>
           )}
-          {item.checkout_url && (
+          {item.can_pay && (
             <Button
               kind="gold"
               title={t('fotd.pay')}
               onPress={() =>
-                navigation.navigate('Payment', {
-                  id: item.payment_id,
-                  url: item.checkout_url,
-                })
+                navigation.navigate('Payment', { id: item.payment_id })
               }
             />
           )}

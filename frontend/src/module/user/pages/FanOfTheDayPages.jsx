@@ -64,7 +64,7 @@ function BookSlot({ slot }) {
     return api.post('/fan-of-the-day/bookings', { slot_id: slot.id, message: message.trim(), accept_rules: accepted, idempotency_key: key.current })
   }, {
     refresh: ['/fan-of-the-day', '/payments'],
-    onSuccess: (result) => navigate(result.checkout_url ? `/payments/${result.payment_id}` : '/fan-of-the-day/bookings', { replace: true }),
+    onSuccess: (result) => navigate(result.checkout || result.checkout_url ? `/payments/${result.payment_id}` : '/fan-of-the-day/bookings', { replace: true }),
   })
   // If the server answered, this attempt is over and the next one needs a new key.
   const tryBooking = () => book.mutate(undefined, { onError: (error) => { if (error.status >= 400) key.current = null } })
@@ -104,7 +104,7 @@ export function BookingsPage() {
         <Status value={item.status} />
         {item.status_reason ? <Txt kind="small">{item.status_reason}</Txt> : null}
         {item.refund_status && <Txt kind="small" color="muted">{t('payments.refund', { status: t(`status.${item.refund_status}`) })}</Txt>}
-        {item.checkout_url && <Button kind="gold" title={t('fotd.pay')} to={`/payments/${item.payment_id}`} />}
+        {item.can_pay && <Button kind="gold" title={t('fotd.pay')} to={`/payments/${item.payment_id}`} />}
         {['held', 'confirmed'].includes(item.status) && <Button kind="secondary" title={t('fotd.cancel')} disabled={cancel.isPending} onClick={() => confirm(item.id)} />}
       </div>
     )} />
