@@ -6,6 +6,7 @@ import PostCard from '../components/PostCard';
 import { Pressy, Wiggle } from '../components/motion';
 import {
   Art,
+  Avatar,
   Button,
   Choices,
   Field,
@@ -609,6 +610,39 @@ function OttRow({ release }) {
   );
 }
 
+/** The OTT platforms the client listed, each opening its own app or site. */
+function OttPlatforms({ platforms }) {
+  const { t } = useApp();
+  return (
+    <View style={s.ottGrid}>
+      <Txt kind="heading">{t('ott.platforms')}</Txt>
+      <View style={s.ottCells}>
+        {platforms.map(p => (
+          <Pressy
+            key={p.id}
+            accessibilityRole="link"
+            onPress={() => openLink(p.homepage_url, t('error.link'))}
+            scaleTo={0.96}
+            style={s.ottCard}
+          >
+            <Avatar person={{ display_name: p.name, avatar_url: p.logo_url }} size={44} />
+            <View style={s.flex}>
+              <Txt kind="label" color={colors.cream} numberOfLines={1}>
+                {p.name}
+              </Txt>
+              {p.tagline ? (
+                <Txt style={s.ottTagline} color={colors.muted} numberOfLines={1}>
+                  {p.tagline}
+                </Txt>
+              ) : null}
+            </View>
+          </Pressy>
+        ))}
+      </View>
+    </View>
+  );
+}
+
 export function OttScreen() {
   const { t } = useApp();
   const languages = useLanguages();
@@ -641,6 +675,17 @@ export function OttScreen() {
           setText={setText}
           placeholder={t('ott.search')}
         >
+          <OttPlatforms platforms={platforms} />
+          <Choices
+            scroll
+            options={[
+              { id: '', name: t('ott.allLanguages') },
+              { id: 'te', name: t('ott.telugu') },
+              { id: 'hi', name: t('ott.hindi') },
+            ]}
+            value={f.language}
+            onChange={set('language')}
+          />
           <Choices
             scroll
             optional
@@ -947,6 +992,21 @@ export function WatchScreen() {
 }
 
 const s = StyleSheet.create({
+  ottGrid: { gap: 10, paddingHorizontal: 16 },
+  ottCells: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  ottCard: {
+    width: '48%',
+    flexGrow: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(245, 184, 58, 0.5)',
+    backgroundColor: colors.surface,
+  },
+  ottTagline: { fontSize: 11, lineHeight: 14 },
   flex: { flex: 1 },
   dim: { opacity: 0.6 },
   wrap: { flexWrap: 'wrap' },

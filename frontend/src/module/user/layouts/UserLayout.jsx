@@ -10,11 +10,12 @@ import { OnboardingPage } from '../pages/ProfileForm'
 import { displayClass, shareProfile, video } from '../utils'
 
 // Create is the big button in the middle. It opens the post editor.
-const TABS = [['/', 'Home', 'house'], ['/clubs', 'Clubs', 'users-round'], [null, 'Create', 'plus'], ['/discover', 'Discover', 'compass'], ['/me', 'Me', 'user']]
+const TABS = [['/', 'Home', 'house'], ['/clubs', 'Clubs', 'users-round'], [null, 'Create', 'plus'], ['/tickets', 'Tickets', 'ticket'], ['/discover', 'Discover', 'compass']]
 const MENU = [
-  ['/', 'tabs.Home', 'house'], ['/search', 'screen.search', 'search'], ['/clubs', 'tabs.Clubs', 'users-round'], ['/alerts', 'tabs.Alerts', 'bell'], ['/me', 'tabs.Me', 'user'],
+  ['/', 'tabs.Home', 'house'], ['/search', 'screen.search', 'search'], ['/clubs', 'tabs.Clubs', 'users-round'], ['/tickets', 'tabs.Tickets', 'ticket'], ['/discover', 'tabs.Discover', 'compass'],
+  ['/alerts', 'tabs.Alerts', 'bell'], ['/me', 'me.title', 'user'],
   null,
-  ['/tickets', 'discover.Tickets', 'ticket'], ['/ott', 'discover.Ott', 'tv'], ['/news', 'discover.News', 'newspaper'], ['/watch', 'discover.Watch', 'circle-play'],
+  ['/live/tv', 'discover.LiveTv', 'tv'], ['/live/fm', 'discover.LiveRadio', 'radio'], ['/movie-news', 'discover.MovieNews', 'newspaper'], ['/ott', 'discover.Ott', 'tv-minimal-play'], ['/news', 'discover.News', 'newspaper'], ['/watch', 'discover.Watch', 'circle-play'],
   ['/jobs', 'discover.Jobs', 'briefcase'], ['/fan-of-the-day', 'discover.FanOfTheDay', 'trophy'], ['/movies', 'discover.Movies', 'clapperboard'], ['/stars', 'discover.Celebrities', 'star'],
 ]
 

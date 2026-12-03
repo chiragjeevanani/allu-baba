@@ -111,7 +111,9 @@ describe('Content from the team', () => {
     await admin.post('/admin/live-links', { kind: 'fm', name: 'City FM', url: 'https://radio.example/live' }, 201)
     await admin.post('/admin/live-links', { kind: 'tv', name: 'Free TV', url: 'https://tv.example/live', language: 'te' }, 201)
     assert.equal((await guest.get('/youtube/shortcuts', 200)).body.items[0].title, 'Latest trailers')
-    assert.deepEqual((await guest.get('/live-links?kind=fm', 200)).body.items.map((l) => l.name), ['City FM'])
-    assert.equal((await guest.get('/live-links', 200)).body.items.length, 2)
+    // The client's starting list (Radio Garden, TV and news channels, film news websites) is there too.
+    assert.deepEqual((await guest.get('/live-links?kind=fm', 200)).body.items.map((l) => l.name), ['City FM', 'Radio Garden – Hyderabad'])
+    const all = (await guest.get('/live-links', 200)).body.items
+    assert.ok(all.some((l) => l.name === 'Free TV') && all.some((l) => l.kind === 'website' && l.name === '123telugu'))
   })
 })

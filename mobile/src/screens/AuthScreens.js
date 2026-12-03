@@ -1,7 +1,8 @@
 import { useNavigation } from '@react-navigation/native';
-import React, { useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
-import { PopIn, Pressy } from '../components/motion';
+import React, { useEffect, useRef, useState } from 'react';
+import { Image, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
+import { GoldCard, Logo } from '../components/brand';
+import { PopIn, Pressy, reduceMotion } from '../components/motion';
 import {
   Avatar,
   Button,
@@ -15,8 +16,9 @@ import {
 } from '../components/ui';
 import { useApp } from '../context/AppContext';
 import { useAction, useErrorText, useGet } from '../hooks';
+import { Alert } from '../lib/alert';
 import { api, verifyOtp } from '../lib/api';
-import { colors } from '../theme';
+import { colors, glow } from '../theme';
 
 /** Counts down to zero, for the wait before another code can be sent. */
 export function useCountdown() {
@@ -58,10 +60,62 @@ export function LanguageChoice({ label }) {
   );
 }
 
+const BANNER = require('../assets/images/tile-banner.png');
+
+/** Up to four pictures from the admin panel slide by at the top of the login screen. */
+function LoginBanners() {
+  const { banners } = useApp();
+  const { width } = useWindowDimensions();
+  const slides = banners.filter(b => b.placement === 'login' && b.image_url).slice(0, 4);
+  const [index, setIndex] = useState(0);
+  const scroller = useRef(null);
+  const height = Math.round(width * 0.62);
+  useEffect(() => {
+    if (slides.length < 2 || reduceMotion()) return undefined;
+    const timer = setTimeout(() => {
+      const next = (index + 1) % slides.length;
+      scroller.current?.scrollTo({ x: next * (width - 24), animated: true });
+      setIndex(next);
+    }, 4000);
+    return () => clearTimeout(timer);
+  }, [index, slides.length, width]);
+  if (!slides.length) {
+    return (
+      <View style={[s.bannerBox, { height }]}>
+        <Image source={BANNER} style={s.bannerFill} resizeMode="cover" />
+        <View style={s.bannerLogo}>
+          <Logo size={52} />
+        </View>
+      </View>
+    );
+  }
+  return (
+    <View style={[s.bannerBox, { height }]}>
+      <ScrollView
+        ref={scroller}
+        horizontal
+        pagingEnabled
+        showsHorizontalScrollIndicator={false}
+        onMomentumScrollEnd={ev => setIndex(Math.round(ev.nativeEvent.contentOffset.x / (width - 24)))}
+      >
+        {slides.map(b => (
+          <Image key={b.id} source={{ uri: b.image_url }} style={{ width: width - 24, height }} resizeMode="cover" accessibilityLabel={b.title} />
+        ))}
+      </ScrollView>
+      <View style={s.bannerDots}>
+        {slides.map((b, n) => (
+          <View key={b.id} style={[s.bannerDot, n === index && s.bannerDotOn]} />
+        ))}
+      </View>
+    </View>
+  );
+}
+
 export function LoginScreen() {
   const { t, signedIn } = useApp();
   const navigation = useNavigation();
   const errorText = useErrorText();
+  const phoneInput = useRef(null);
   const [phone, setPhone] = useState('');
   const [code, setCode] = useState('');
   const [challenge, setChallenge] = useState(null);
@@ -90,62 +144,118 @@ export function LoginScreen() {
   const error = send.error ?? verify.error;
 
   return (
-    <Page>
+    <Page style={s.loginPage}>
+      <LoginBanners />
+      <View style={s.brand}>
+        <Txt style={s.brandName} color={colors.accent}>
+          ALLU BABA
+        </Txt>
+        <Txt style={s.brandTag} color={colors.accent}>
+          FANS • CONNECT • CELEBRATE
+        </Txt>
+        <Txt kind="small" color={colors.ink} style={s.center}>
+          {t('login.welcome')}
+        </Txt>
+      </View>
       <LanguageChoice />
-      <Txt kind="title" accessibilityRole="header">
-        {t('auth.title')}
-      </Txt>
-      {!challenge ? (
-        <>
-          <Txt color={colors.muted}>{t('auth.intro')}</Txt>
-          <Field
-            label={t('auth.phone')}
-            value={phone}
-            onChangeText={setPhone}
-            keyboardType="phone-pad"
-            autoComplete="tel"
-            placeholder="98765 43210"
-            maxLength={20}
-          />
-          <Button
-            title={wait > 0 ? t('auth.resendIn', { n: wait }) : t('auth.send')}
-            busy={send.isPending}
-            disabled={wait > 0 || phone.replace(/\D/g, '').length < 10}
-            onPress={sendAgain}
-          />
-        </>
-      ) : (
-        <>
-          <Txt color={colors.muted}>{t('auth.sent', { phone })}</Txt>
-          <CodeField value={code} onChange={setCode} autoFocus />
-          <Button
-            title={t('auth.signIn')}
-            busy={verify.isPending}
-            disabled={code.length !== 6}
-            onPress={() => verify.mutate()}
-          />
-          <Row style={s.wrap}>
+      <GoldCard style={s.card}>
+        <Txt kind="label" color={colors.cream}>
+          {t('login.title')}
+        </Txt>
+        {!challenge ? (
+          <>
+            <Txt kind="small" color={colors.muted}>
+              {t('login.phone')}
+            </Txt>
+            <View style={s.phoneRow}>
+              <Txt kind="label" color={colors.cream} style={s.prefix}>
+                IN +91
+              </Txt>
+              <View style={s.prefixLine} />
+              <TextInput
+                ref={phoneInput}
+                value={phone}
+                onChangeText={setPhone}
+                keyboardType="phone-pad"
+                autoComplete="tel"
+                placeholder={t('login.placeholder')}
+                placeholderTextColor={colors.muted}
+                cursorColor={colors.accent}
+                maxLength={14}
+                style={s.phoneInput}
+                accessibilityLabel={t('auth.phone')}
+              />
+            </View>
             <Button
-              kind="secondary"
-              title={
-                wait > 0 ? t('auth.resendIn', { n: wait }) : t('auth.resend')
-              }
-              disabled={wait > 0}
+              title={wait > 0 ? t('auth.resendIn', { n: wait }) : t('login.continue')}
               busy={send.isPending}
+              disabled={wait > 0 || phone.replace(/\D/g, '').length < 10}
               onPress={sendAgain}
             />
-            <Button
-              kind="secondary"
-              title={t('auth.change')}
-              onPress={() => {
-                setChallenge(null);
-                verify.reset();
-              }}
-            />
-          </Row>
-        </>
-      )}
-      {error && <Notice bad>{errorText(error)}</Notice>}
+            <Txt kind="small" color={colors.muted} style={s.center}>
+              {t('login.otpNote')}
+            </Txt>
+          </>
+        ) : (
+          <>
+            <Txt kind="small" color={colors.muted}>
+              {t('auth.sent', { phone })}
+            </Txt>
+            <CodeField value={code} onChange={setCode} autoFocus />
+            <Button title={t('auth.signIn')} busy={verify.isPending} disabled={code.length !== 6} onPress={() => verify.mutate()} />
+            <Row style={s.wrap}>
+              <Button
+                kind="secondary"
+                title={wait > 0 ? t('auth.resendIn', { n: wait }) : t('auth.resend')}
+                disabled={wait > 0}
+                busy={send.isPending}
+                onPress={sendAgain}
+              />
+              <Button
+                kind="secondary"
+                title={t('auth.change')}
+                onPress={() => {
+                  setChallenge(null);
+                  verify.reset();
+                }}
+              />
+            </Row>
+          </>
+        )}
+        {error && <Notice bad>{errorText(error)}</Notice>}
+        <View style={s.cardLine} />
+        <Row style={s.secure}>
+          <Icon name="shield-check" size={16} color={colors.accent} />
+          <Txt kind="small" color={colors.ink}>
+            {t('login.secure')}
+          </Txt>
+        </Row>
+      </GoldCard>
+      <Txt kind="small" color={colors.ink} style={s.center}>
+        {t('login.new')}{' '}
+        <Txt
+          kind="small"
+          color={colors.accent}
+          style={s.bold}
+          accessibilityRole="button"
+          onPress={() => {
+            setChallenge(null);
+            phoneInput.current?.focus();
+            Alert.alert(t('login.create'), t('login.createHint'));
+          }}
+        >
+          {t('login.create')}
+        </Txt>
+      </Txt>
+      <Txt kind="small" color={colors.muted} style={s.center}>
+        <Txt kind="small" color={colors.muted} accessibilityRole="link" onPress={() => navigation.navigate('Legal', { slug: 'terms' })}>
+          {t('legal.terms')}
+        </Txt>
+        {'  ·  '}
+        <Txt kind="small" color={colors.muted} accessibilityRole="link" onPress={() => navigation.navigate('Legal', { slug: 'privacy' })}>
+          {t('legal.privacy')}
+        </Txt>
+      </Txt>
     </Page>
   );
 }
@@ -251,6 +361,35 @@ export function SocialFields({ form, set }) {
 }
 
 const s = StyleSheet.create({
+  loginPage: { paddingHorizontal: 12, gap: 14 },
+  bannerBox: { borderRadius: 18, overflow: 'hidden', backgroundColor: colors.raised, boxShadow: glow.soft },
+  bannerFill: { position: 'absolute', top: 0, left: 0, width: '100%', height: '100%' },
+  bannerLogo: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  bannerDots: { position: 'absolute', bottom: 10, alignSelf: 'center', flexDirection: 'row', gap: 5 },
+  bannerDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: 'rgba(255, 243, 214, 0.5)' },
+  bannerDotOn: { width: 16, backgroundColor: colors.accent },
+  brand: { alignItems: 'center', gap: 2 },
+  brandName: { fontSize: 24, lineHeight: 30, fontWeight: '800', letterSpacing: 1 },
+  brandTag: { fontSize: 11, lineHeight: 15, fontWeight: '700', letterSpacing: 1 },
+  center: { textAlign: 'center' },
+  bold: { fontWeight: '700' },
+  card: { padding: 14, gap: 10 },
+  phoneRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    minHeight: 52,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.raised,
+  },
+  prefix: { fontSize: 15 },
+  prefixLine: { width: 1, alignSelf: 'stretch', marginVertical: 10, backgroundColor: colors.border },
+  phoneInput: { flex: 1, minHeight: 50, color: colors.cream, fontSize: 16 },
+  cardLine: { height: 1, backgroundColor: colors.line, marginTop: 4 },
+  secure: { justifyContent: 'center', gap: 6 },
   code: { fontSize: 24, letterSpacing: 8 },
   wrap: { flexWrap: 'wrap' },
   field: { gap: 6 },

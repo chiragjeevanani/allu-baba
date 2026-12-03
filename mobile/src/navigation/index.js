@@ -14,7 +14,7 @@ import { reduceMotion } from '../components/motion';
 import DialogHost from '../components/DialogHost';
 import { Icon, IconButton, Loading, Problem, Row } from '../components/ui';
 import { useApp } from '../context/AppContext';
-import { usePaged } from '../hooks';
+import { takeNextScreen } from '../lib/nextScreen';
 import { listenForPush } from '../lib/push';
 import * as Account from '../screens/AccountScreens';
 import { LoginScreen } from '../screens/AuthScreens';
@@ -24,6 +24,7 @@ import * as Clubs from '../screens/ClubScreens';
 import * as Fotd from '../screens/FanOfTheDayScreens';
 import * as Feed from '../screens/FeedScreens';
 import * as Jobs from '../screens/JobScreens';
+import * as Explore from '../screens/ExploreScreens';
 import * as Me from '../screens/MyProfile';
 import * as Profiles from '../screens/ProfileScreens';
 import { colors } from '../theme';
@@ -38,13 +39,18 @@ const appTabBar = props => <AppTabBar {...props} />;
 // [name, component, title key]
 const SCREENS = [
   ['Alerts', Account.NotificationsScreen, 'tabs.Alerts'],
+  ['Me', Profiles.MeScreen, 'me.title'],
+  ['MyClubs', Clubs.ClubsScreen, 'club.mine'],
+  ['ClubCategory', Explore.ClubCategoryScreen, 'screen.club'],
+  ['Live', Explore.LiveScreen, 'discover.LiveTv'],
+  ['MovieNews', Explore.MovieNewsScreen, 'discover.MovieNews'],
   ['AboutMe', Me.AboutMeScreen, 'me.about'],
   ['MyPosts', Me.MyPostsScreen, 'about.posts'],
   ['MyVideos', Me.MyVideosScreen, 'about.videos'],
   ['Achievements', Me.AchievementsScreen, 'about.achievements'],
   ['AppliedJobs', Jobs.AppliedJobsScreen, 'about.applied'],
   ['Post', Feed.PostScreen, 'screen.post'],
-  ['CreatePost', Feed.CreatePostScreen, 'screen.createPost'],
+  ['CreatePost', Feed.CreatePostScreen, 'create.title'],
   ['Search', Feed.SearchScreen, 'screen.search'],
   ['Saved', Feed.SavedScreen, 'post.saved'],
   ['Report', Feed.ReportScreen, 'report.title'],
@@ -59,7 +65,6 @@ const SCREENS = [
   ['HidePost', Clubs.HidePostScreen, 'club.hidePost'],
   ['HiddenPosts', Clubs.HiddenPostsScreen, 'club.hiddenPosts'],
   ['ClubAdminRequest', Clubs.ClubAdminRequestScreen, 'club.becomeAdmin'],
-  ['Tickets', Cinema.TicketsScreen, 'discover.Tickets'],
   ['Movies', Cinema.MoviesScreen, 'discover.Movies'],
   ['Movie', Cinema.MovieScreen, 'screen.movie'],
   ['Celebrities', Cinema.CelebritiesScreen, 'discover.Celebrities'],
@@ -107,23 +112,19 @@ const crown = () => <Icon name="crown" size={24} color={colors.accent} />;
 
 // Create is the big button in the middle. It opens the post editor, so its screen is never shown.
 const Nothing = () => null;
+const LIVE_TITLES = { tv: 'discover.LiveTv', news: 'discover.LiveNews', fm: 'discover.LiveRadio' };
+
+// The tabs from the client's Excel sheet. My Profile is in the menu at the top of Home.
 const TABS = [
   ['Home', Feed.HomeScreen, 'house'],
-  ['Clubs', Clubs.ClubsScreen, 'users-round'],
+  ['Clubs', Explore.ClubCategoriesScreen, 'users-round'],
   ['Create', Nothing, 'plus'],
-  ['Discover', Cinema.DiscoverScreen, 'compass'],
-  ['Me', Profiles.MeScreen, 'user'],
+  ['Tickets', Explore.BookTicketsScreen, 'ticket'],
+  ['Discover', Explore.DiscoverScreen, 'compass'],
 ];
 
 function Tabs() {
-  const { t, ready } = useApp();
-  // Shares its data with the Alerts screen and the bell on Home, so this doesn't send extra requests.
-  const alerts = usePaged(
-    '/notifications',
-    {},
-    { enabled: ready, refetchInterval: 120000 },
-  );
-  const unread = (ready && alerts.data?.pages[0]?.unread) || 0;
+  const { t } = useApp();
   return (
     <Tab.Navigator
       tabBar={appTabBar}
@@ -143,12 +144,8 @@ function Tabs() {
             tabBarIconName: icon,
             // Home draws its own header, with the banners and the logo.
             ...(name === 'Home' && { headerShown: false }),
-            ...(name === 'Me' && {
-              title: t('me.title'),
-              titleIcon: crown,
-              headerRight: meActions,
-              ...(unread > 0 && { tabBarBadge: unread > 99 ? '99+' : unread }),
-            }),
+            // Clubs draws its own header, with the logo.
+            ...(name === 'Clubs' && { headerShown: false }),
           }}
         />
       ))}
@@ -176,6 +173,7 @@ export default function Navigation() {
   const pending = useRef(null);
 
   const openPending = () => {
+    if (!pending.current) pending.current = takeNextScreen();
     const target = pending.current;
     if (
       !target ||
@@ -255,12 +253,13 @@ export default function Navigation() {
                 key={name}
                 name={name}
                 component={component}
-                options={{
-                  title: t(title),
+                options={({ route }) => ({
+                  title: name === 'Live' ? t(LIVE_TITLES[route.params?.kind] ?? title) : t(title),
                   ...(name === 'AboutMe' && { headerRight: crown }),
+                  ...(name === 'Me' && { titleIcon: crown, headerRight: meActions }),
                   ...(RISE.includes(name) &&
                     !reduceMotion() && { animation: 'slide_from_bottom' }),
-                }}
+                })}
               />
             ))}
           </>

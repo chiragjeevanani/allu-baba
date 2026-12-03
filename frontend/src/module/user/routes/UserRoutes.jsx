@@ -13,6 +13,7 @@ import { HomePage } from '../pages/HomePage'
 import * as Profiles from '../pages/ProfilePages'
 import { EditProfilePage } from '../pages/ProfileForm'
 import * as Me from '../pages/MyProfile'
+import * as Explore from '../pages/ExplorePages'
 
 function NotFound() {
   const { t } = useApp()
@@ -31,10 +32,14 @@ const split = { layout: 'split' }
 const member = { member: true }
 const ROUTES = [
   ['/', <HomePage />, 'ALLU BABA', { tab: true, ...feed }],
-  ['/clubs', <Clubs.ClubsPage />, 'tabs.Clubs', { tab: true, ...grid }],
-  ['/discover', <Cinema.DiscoverPage />, 'tabs.Discover', { tab: true, ...grid }],
+  ['/clubs', <Explore.ClubCategoriesPage />, 'clubs.title', { tab: true, ...grid }],
+  ['/clubs/mine', <Clubs.ClubsPage />, 'club.mine', grid],
+  ['/club-categories/:id', <Explore.ClubCategoryPage />, 'screen.club', feed],
+  ['/discover', <Explore.DiscoverPage />, 'tabs.Discover', { tab: true, ...grid }],
+  ['/live/:kind', <Explore.LivePage />, ({ kind }) => ({ tv: 'discover.LiveTv', news: 'discover.LiveNews', fm: 'discover.LiveRadio' })[kind] ?? 'discover.LiveTv'],
+  ['/movie-news', <Explore.MovieNewsPage />, 'discover.MovieNews'],
   ['/alerts', <Account.NotificationsPage />, 'tabs.Alerts', feed],
-  ['/me', <Profiles.MePage />, 'me.title', { tab: true, ...feed }],
+  ['/me', <Profiles.MePage />, 'me.title', feed],
   ['/me/about', <Me.AboutMePage />, 'me.about', member],
   ['/me/posts', <Me.MyPostsPage />, 'about.posts', { ...member, ...feed }],
   ['/me/videos', <Me.MyVideosPage />, 'about.videos', { ...member, ...feed }],
@@ -42,7 +47,7 @@ const ROUTES = [
   ['/login', <LoginPage />, 'ALLU BABA'],
 
   ['/posts/:id', <Feed.PostPage />, 'screen.post', feed],
-  ['/create', <Feed.CreatePostPage />, 'screen.createPost', member],
+  ['/create', <Feed.CreatePostPage />, 'create.title', member],
   ['/search', <Feed.SearchPage />, 'screen.search', feed],
   ['/saved', <Feed.SavedPage />, 'post.saved', { ...member, ...feed }],
   ['/report/:type/:id', <Feed.ReportPage />, 'report.title', member],
@@ -61,7 +66,7 @@ const ROUTES = [
   ['/clubs/:id/admin-request', <Clubs.ClubAdminRequestPage />, 'club.becomeAdmin', member],
   ['/clubs/:id/posts/:postId/hide', <Clubs.HidePostPage />, 'club.hidePost', member],
 
-  ['/tickets', <Cinema.TicketsPage />, 'discover.Tickets', grid],
+  ['/tickets', <Explore.BookTicketsPage />, 'tabs.Tickets', { tab: true, ...grid }],
   ['/movies', <Cinema.MoviesPage />, 'discover.Movies', grid],
   ['/movies/:id', <Cinema.MoviePage />, 'screen.movie', split],
   ['/stars', <Cinema.CelebritiesPage />, 'discover.Celebrities', grid],

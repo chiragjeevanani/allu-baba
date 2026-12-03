@@ -565,7 +565,7 @@
         "tags": [
           "subscriptions"
         ],
-        "summary": "Available plans, benefits and terms",
+        "summary": "Available plans, benefits and terms, with your price if you have a Fan of the Day discount",
         "description": "Public. A signed-in user may see more. Limit: 300 requests a minute.",
         "security": [
           {},
@@ -6095,7 +6095,12 @@
                 "terms_version",
                 "support_contact",
                 "club_posting_requires_subscription",
-                "super_hide_daily_limit"
+                "super_hide_daily_limit",
+                "job_posting_requires_subscription",
+                "job_contact_requires_subscription",
+                "job_alerts_require_subscription",
+                "club_creation_requires_subscription",
+                "fotd_subscription_discount_percent"
               ]
             }
           }
@@ -6382,6 +6387,16 @@
             }
           },
           {
+            "name": "category_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
             "name": "mine",
             "in": "query",
             "required": false,
@@ -6471,6 +6486,11 @@
                       "topic"
                     ]
                   },
+                  "category_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
                   "celebrity_id": {
                     "type": "string",
                     "format": "uuid",
@@ -6511,6 +6531,197 @@
               "application/json": {
                 "schema": {
                   "type": "object"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Success with no content, when there is nothing to return"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/club-categories": {
+      "get": {
+        "tags": [
+          "fan-clubs"
+        ],
+        "summary": "Club categories, such as Hero or Movie Lovers, with member counts",
+        "description": "Public. A signed-in user may see more. Limit: 300 requests a minute.",
+        "security": [
+          {},
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Success with no content, when there is nothing to return"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/club-categories/{id}": {
+      "get": {
+        "tags": [
+          "fan-clubs"
+        ],
+        "summary": "A category page: stats, its own club, the top stars' official clubs and the most popular member clubs",
+        "description": "Public. A signed-in user may see more. Limit: 300 requests a minute.",
+        "security": [
+          {},
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Success with no content, when there is nothing to return"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/club-categories/{id}/posts": {
+      "get": {
+        "tags": [
+          "fan-clubs"
+        ],
+        "summary": "Recent posts in a category's clubs that you can see",
+        "description": "Public. A signed-in user may see more. Limit: 300 requests a minute.",
+        "security": [
+          {},
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
                 }
               }
             }
@@ -8048,6 +8259,12 @@
                 "actor",
                 "actress",
                 "director",
+                "music_director",
+                "singer",
+                "dancer",
+                "producer",
+                "comedian",
+                "villain",
                 "other"
               ]
             }
@@ -8400,6 +8617,66 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Success with no content, when there is nothing to return"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/tickets/providers": {
+      "get": {
+        "tags": [
+          "tickets"
+        ],
+        "summary": "Booking apps and sites. With a city, links open that city where the site supports it.",
+        "description": "Public. A signed-in user may see more. Limit: 300 requests a minute.",
+        "security": [
+          {},
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "city",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 80
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
                 }
               }
             }
@@ -8984,7 +9261,7 @@
         "tags": [
           "live"
         ],
-        "summary": "Free live TV, OTT and FM links",
+        "summary": "Live TV and news channels, radio, free OTT and film news websites, in groups. A link may be missing until the team adds it.",
         "description": "Public. A signed-in user may see more. Limit: 300 requests a minute.",
         "security": [
           {},
@@ -9001,9 +9278,21 @@
               "type": "string",
               "enum": [
                 "tv",
+                "news",
+                "fm",
                 "ott",
-                "fm"
+                "website"
               ]
+            }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 5
             }
           }
         ],
@@ -12214,6 +12503,12 @@
                       "actor",
                       "actress",
                       "director",
+                      "music_director",
+                      "singer",
+                      "dancer",
+                      "producer",
+                      "comedian",
+                      "villain",
                       "other"
                     ]
                   },
@@ -12328,6 +12623,12 @@
                       "actor",
                       "actress",
                       "director",
+                      "music_director",
+                      "singer",
+                      "dancer",
+                      "producer",
+                      "comedian",
+                      "villain",
                       "other"
                     ]
                   },
@@ -12988,6 +13289,27 @@
                       "pattern": "^([a-z0-9-]+\\.)+[a-z]{2,}$"
                     }
                   },
+                  "homepage_url": {
+                    "nullable": true,
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  "city_url": {
+                    "type": "string",
+                    "maxLength": 300,
+                    "pattern": "^(https:\\/\\/\\S+)?$"
+                  },
+                  "description": {
+                    "type": "string",
+                    "minLength": 0,
+                    "maxLength": 200
+                  },
+                  "logo_media_id": {
+                    "nullable": true,
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
                   "is_active": {
                     "type": "boolean"
                   },
@@ -13085,6 +13407,27 @@
                       "type": "string",
                       "pattern": "^([a-z0-9-]+\\.)+[a-z]{2,}$"
                     }
+                  },
+                  "homepage_url": {
+                    "nullable": true,
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  "city_url": {
+                    "type": "string",
+                    "maxLength": 300,
+                    "pattern": "^(https:\\/\\/\\S+)?$"
+                  },
+                  "description": {
+                    "type": "string",
+                    "minLength": 0,
+                    "maxLength": 200
+                  },
+                  "logo_media_id": {
+                    "nullable": true,
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   },
                   "is_active": {
                     "type": "boolean"
@@ -13624,6 +13967,11 @@
                     "minLength": 1,
                     "maxLength": 80
                   },
+                  "tagline": {
+                    "type": "string",
+                    "minLength": 0,
+                    "maxLength": 120
+                  },
                   "homepage_url": {
                     "type": "string",
                     "maxLength": 1000
@@ -13636,6 +13984,12 @@
                       "type": "string",
                       "pattern": "^([a-z0-9-]+\\.)+[a-z]{2,}$"
                     }
+                  },
+                  "logo_media_id": {
+                    "nullable": true,
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   },
                   "is_active": {
                     "type": "boolean"
@@ -13727,6 +14081,11 @@
                     "minLength": 1,
                     "maxLength": 80
                   },
+                  "tagline": {
+                    "type": "string",
+                    "minLength": 0,
+                    "maxLength": 120
+                  },
                   "homepage_url": {
                     "type": "string",
                     "maxLength": 1000
@@ -13739,6 +14098,12 @@
                       "type": "string",
                       "pattern": "^([a-z0-9-]+\\.)+[a-z]{2,}$"
                     }
+                  },
+                  "logo_media_id": {
+                    "nullable": true,
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   },
                   "is_active": {
                     "type": "boolean"
@@ -14259,6 +14624,398 @@
         ],
         "summary": "Delete from ott releases. Refused while the item is in use.",
         "description": "Requires an admin-portal session with the \"ott\" permission. Limit: 60 requests a minute.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Success with no content, when there is nothing to return"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/club-categories": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List club categories",
+        "description": "Requires an admin-portal session with the \"clubs\" permission. Limit: 300 requests a minute.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 80
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Success with no content, when there is nothing to return"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Add to club categories",
+        "description": "Requires an admin-portal session with the \"clubs\" permission. Limit: 60 requests a minute.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9_]{2,40}$"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "name_te": {
+                    "type": "string",
+                    "minLength": 0,
+                    "maxLength": 60
+                  },
+                  "name_hi": {
+                    "type": "string",
+                    "minLength": 0,
+                    "maxLength": 60
+                  },
+                  "tagline": {
+                    "type": "string",
+                    "minLength": 0,
+                    "maxLength": 120
+                  },
+                  "profession": {
+                    "nullable": true,
+                    "type": "string",
+                    "enum": [
+                      "actor",
+                      "actress",
+                      "director",
+                      "music_director",
+                      "singer",
+                      "dancer",
+                      "producer",
+                      "comedian",
+                      "villain",
+                      "other"
+                    ]
+                  },
+                  "banner_media_id": {
+                    "nullable": true,
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "club_id": {
+                    "nullable": true,
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "is_active": {
+                    "type": "boolean"
+                  },
+                  "sort_order": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9999
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Success with no content, when there is nothing to return"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/club-categories/{id}": {
+      "patch": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Edit club categories",
+        "description": "Requires an admin-portal session with the \"clubs\" permission. Limit: 60 requests a minute.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9_]{2,40}$"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "name_te": {
+                    "type": "string",
+                    "minLength": 0,
+                    "maxLength": 60
+                  },
+                  "name_hi": {
+                    "type": "string",
+                    "minLength": 0,
+                    "maxLength": 60
+                  },
+                  "tagline": {
+                    "type": "string",
+                    "minLength": 0,
+                    "maxLength": 120
+                  },
+                  "profession": {
+                    "nullable": true,
+                    "type": "string",
+                    "enum": [
+                      "actor",
+                      "actress",
+                      "director",
+                      "music_director",
+                      "singer",
+                      "dancer",
+                      "producer",
+                      "comedian",
+                      "villain",
+                      "other"
+                    ]
+                  },
+                  "banner_media_id": {
+                    "nullable": true,
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "club_id": {
+                    "nullable": true,
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "is_active": {
+                    "type": "boolean"
+                  },
+                  "sort_order": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9999
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Success with no content, when there is nothing to return"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Delete from club categories. Refused while the item is in use.",
+        "description": "Requires an admin-portal session with the \"clubs\" permission. Limit: 60 requests a minute.",
         "security": [
           {
             "bearer": []
@@ -15688,9 +16445,16 @@
                     "type": "string",
                     "enum": [
                       "tv",
+                      "news",
+                      "fm",
                       "ott",
-                      "fm"
+                      "website"
                     ]
+                  },
+                  "group": {
+                    "type": "string",
+                    "minLength": 0,
+                    "maxLength": 80
                   },
                   "name": {
                     "type": "string",
@@ -15703,6 +16467,7 @@
                     "maxLength": 300
                   },
                   "url": {
+                    "nullable": true,
                     "type": "string",
                     "maxLength": 1000
                   },
@@ -15711,6 +16476,12 @@
                     "type": "string",
                     "minLength": 2,
                     "maxLength": 5
+                  },
+                  "logo_media_id": {
+                    "nullable": true,
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   },
                   "is_active": {
                     "type": "boolean"
@@ -15723,8 +16494,7 @@
                 },
                 "required": [
                   "kind",
-                  "name",
-                  "url"
+                  "name"
                 ],
                 "additionalProperties": false
               }
@@ -15801,9 +16571,16 @@
                     "type": "string",
                     "enum": [
                       "tv",
+                      "news",
+                      "fm",
                       "ott",
-                      "fm"
+                      "website"
                     ]
+                  },
+                  "group": {
+                    "type": "string",
+                    "minLength": 0,
+                    "maxLength": 80
                   },
                   "name": {
                     "type": "string",
@@ -15816,6 +16593,7 @@
                     "maxLength": 300
                   },
                   "url": {
+                    "nullable": true,
                     "type": "string",
                     "maxLength": 1000
                   },
@@ -15824,6 +16602,12 @@
                     "type": "string",
                     "minLength": 2,
                     "maxLength": 5
+                  },
+                  "logo_media_id": {
+                    "nullable": true,
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   },
                   "is_active": {
                     "type": "boolean"
@@ -18364,6 +19148,14 @@
                     "minLength": 0,
                     "maxLength": 120
                   },
+                  "placement": {
+                    "type": "string",
+                    "enum": [
+                      "home",
+                      "login",
+                      "tickets"
+                    ]
+                  },
                   "link_url": {
                     "nullable": true,
                     "type": "string",
@@ -18479,6 +19271,14 @@
                     "type": "string",
                     "minLength": 0,
                     "maxLength": 120
+                  },
+                  "placement": {
+                    "type": "string",
+                    "enum": [
+                      "home",
+                      "login",
+                      "tickets"
+                    ]
                   },
                   "link_url": {
                     "nullable": true,
@@ -19248,6 +20048,8 @@
                 "celebrities",
                 "genres",
                 "ott-platforms",
+                "club-categories",
+                "clubs",
                 "ticket-providers",
                 "youtube-channels",
                 "tv-channels",

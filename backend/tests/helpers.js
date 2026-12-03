@@ -34,6 +34,10 @@ export async function setup() {
   })).id
   // Older tests post in clubs without a plan. The subscription rule has its own tests.
   await set('club_posting_requires_subscription', false)
+  await set('club_creation_requires_subscription', false)
+  await set('job_posting_requires_subscription', false)
+  await set('job_contact_requires_subscription', false)
+  await set('job_alerts_require_subscription', false)
 }
 export const teardown = () => close()
 

@@ -4,6 +4,11 @@ import { publicMediaUrl } from '../lib/media.js'
 import { api } from '../lib/route.js'
 import { byId, id, idParams, like, notFound, pageQuery, paginate, paginatePipeline, text, urlAllowed, where } from '../lib/util.js'
 
+/** tv and news are channels, fm is radio, ott is free streaming, and website is a film news website. */
+export const LIVE_KINDS = ['tv', 'news', 'fm', 'ott', 'website']
+/** Kinds of stars. Club categories use these to list the top stars of each kind. */
+export const PROFESSIONS = ['actor', 'actress', 'director', 'music_director', 'singer', 'dancer', 'producer', 'comedian', 'villain', 'other']
+
 const search = pageQuery.extend({ q: text(80, 0).optional() })
 /** Matches the name or Telugu name, for search boxes. */
 const named = (q, field, teField) => { const m = like(q); return m ? { $or: [{ [field]: m }, { [teField]: m }] } : {} }
@@ -31,7 +36,7 @@ c.get('/genres', { summary: 'Genres' }, async () => ({
 
 c.get('/celebrities', {
   summary: 'Search actors, actresses and directors. fan_club=true lists only stars with an official fan club, for signing up.', paginated: true,
-  query: search.extend({ profession: z.enum(['actor', 'actress', 'director', 'other']).optional(), fan_club: z.enum(['true']).optional() }),
+  query: search.extend({ profession: z.enum(PROFESSIONS).optional(), fan_club: z.enum(['true']).optional() }),
 }, async ({ user, query }) => {
   const filter = { is_active: true, ...where({ profession: query.profession }), ...named(query.q, 'name', 'name_te') }
   if (query.fan_club) filter.id = { $in: await db.distinct('fan_clubs', 'celebrity_id', { is_official: true, status: 'approved' }) }
@@ -122,6 +127,17 @@ t.get('/tickets', { summary: 'Movies with authorized booking links. Booking happ
     map: (rows) => Promise.all(rows.map(async (m) => toMovie(m, { locations: m.locations, ticket_links: await ticketLinks(m.id, query.city) }))),
   })
 })
+/** A city as booking sites write it in links, such as "hyderabad". */
+const citySlug = (city) => city.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+t.get('/tickets/providers', {
+  summary: 'Booking apps and sites. With a city, links open that city where the site supports it.', query: z.object({ city: text(80, 0).optional() }),
+}, async ({ query }) => ({
+  items: (await db.find('ticket_providers', { is_active: true }, { sort: { sort_order: 1, name: 1 } })).map((p) => {
+    const cityUrl = query.city && p.city_url?.includes('{city}') ? p.city_url.replace('{city}', citySlug(query.city)) : null
+    const url = [cityUrl, p.homepage_url].find((u) => u && urlAllowed(u, p.domains)) ?? null
+    return { id: p.id, name: p.name, description: p.description ?? '', logo_url: publicMediaUrl(p.logo_media_id), url }
+  }),
+}))
 t.get('/tickets/cities', { summary: 'Cities that have booking links' }, async () => {
   const providers = await db.distinct('ticket_providers', 'id', { is_active: true })
   const cities = await db.distinct('movie_ticket_links', 'city', { is_active: true, provider_id: { $in: providers }, city: { $ne: '' } })
@@ -132,7 +148,8 @@ t.get('/tickets/cities', { summary: 'Cities that have booking links' }, async ()
 const o = api('ott')
 export const ottRouter = o.router
 o.get('/ott-platforms', { summary: 'OTT platforms' }, async () => ({
-  items: (await db.find('ott_platforms', { is_active: true }, { sort: { sort_order: 1, name: 1 } })).map((p) => ({ id: p.id, name: p.name, homepage_url: p.homepage_url })),
+  items: (await db.find('ott_platforms', { is_active: true }, { sort: { sort_order: 1, name: 1 } }))
+    .map((p) => ({ id: p.id, name: p.name, tagline: p.tagline ?? '', homepage_url: p.homepage_url, logo_url: publicMediaUrl(p.logo_media_id) })),
 }))
 
 /** OTT releases as the apps show them, with platform, genre and the safest link available. */
@@ -214,9 +231,15 @@ y.get('/youtube/shortcuts', { summary: 'Tiles that open YouTube on a topic, such
 
 const live = api('live')
 export const liveRouter = live.router
-live.get('/live-links', { summary: 'Free live TV, OTT and FM links', query: z.object({ kind: z.enum(['tv', 'ott', 'fm']).optional() }) }, async ({ query }) => ({
-  items: (await db.find('live_links', { is_active: true, ...where({ kind: query.kind }) }, { sort: { kind: 1, sort_order: 1, name: 1 } }))
-    .map((x) => ({ id: x.id, kind: x.kind, name: x.name, description: x.description, url: x.url, language: x.language ?? null })),
+live.get('/live-links', {
+  summary: 'Live TV and news channels, radio, free OTT and film news websites, in groups. A link may be missing until the team adds it.',
+  query: z.object({ kind: z.enum(LIVE_KINDS).optional(), language: text(5, 0).optional() }),
+}, async ({ query }) => ({
+  items: (await db.find('live_links', { is_active: true, ...where({ kind: query.kind, language: query.language }) }, { sort: { kind: 1, group: 1, sort_order: 1, name: 1 } }))
+    .map((x) => ({
+      id: x.id, kind: x.kind, group: x.group ?? '', name: x.name, description: x.description, url: x.url ?? null, language: x.language ?? null,
+      logo_url: publicMediaUrl(x.logo_media_id),
+    })),
 }))
 
 const tv = api('tv')

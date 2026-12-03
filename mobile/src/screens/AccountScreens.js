@@ -181,6 +181,9 @@ export function MembershipScreen() {
       {plans.data && !plans.data.enabled && (
         <Notice>{t('membership.closed')}</Notice>
       )}
+      {plans.data?.fotd_discount_percent > 0 && (
+        <Notice>{t('membership.fotdDiscount', { n: plans.data.fotd_discount_percent })}</Notice>
+      )}
       {plans.data?.items.map(plan => {
         const benefits =
           language === 'te' && plan.benefits_te.length
@@ -190,8 +193,13 @@ export function MembershipScreen() {
           <View key={plan.id} style={s.panel}>
             <Txt kind="heading">{pick(plan, 'name')}</Txt>
             <Txt>
+              {plan.your_price < plan.price && (
+                <Txt style={s.struck} color={colors.muted}>
+                  {money(plan.price)}{' '}
+                </Txt>
+              )}
               {t('membership.price', {
-                price: money(plan.price),
+                price: money(plan.your_price ?? plan.price),
                 days: plan.validity_days,
               })}
             </Txt>
@@ -911,6 +919,7 @@ export function DeleteAccountScreen() {
 }
 
 const s = StyleSheet.create({
+  struck: { textDecorationLine: 'line-through' },
   flex: { flex: 1 },
   top: { alignItems: 'flex-start' },
   noPadding: { padding: 0 },

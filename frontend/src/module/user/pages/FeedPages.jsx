@@ -5,10 +5,9 @@ import { api } from '../api/client'
 import PagedList from '../components/PagedList'
 import PostCard from '../components/PostCard'
 import { PersonRow } from '../components/shared'
-import { Avatar, Button, Choices, Field, FileButton, IconButton, Loading, Notice, Page, Press, Problem, Row, Status, Toggle, Txt } from '../components/ui'
+import { Avatar, Button, Choices, Field, IconButton, Loading, Page, Press, Problem, Row, Status, Txt } from '../components/ui'
 import { useApp } from '../context/appContext'
-import { useAction, useDelayed, useErrorText, useFormat, useGet, useGoBack, useMemberOnly, usePaged } from '../hooks'
-import { shrinkPhoto } from '../utils'
+import { useAction, useDelayed, useFormat, useGet, useGoBack, useMemberOnly, usePaged } from '../hooks'
 
 const renderPost = (post) => <PostCard post={post} />
 
@@ -141,93 +140,9 @@ export function PostPage() {
   )
 }
 
-function CreatePost({ club, startMovie }) {
-  const { t, pick } = useApp()
-  const goBack = useGoBack()
-  const errorText = useErrorText()
-  const [body, setBody] = useState('')
-  const [link, setLink] = useState('')
-  const [movie, setMovie] = useState(startMovie ?? '')
-  const [announcement, setAnnouncement] = useState(false)
-  const [files, setFiles] = useState([]) // { key, uri, kind, id, error }
-  const movies = useGet('/movies?limit=20').data?.items ?? []
-  const uploading = files.some((f) => !f.id && !f.error)
 
-  // One at a time, because the server limits how many uploads it handles at once.
-  async function addFiles(chosen) {
-    const added = chosen.slice(0, 6 - files.length).map((file, i) => ({
-      key: `${Date.now()}-${i}`, uri: URL.createObjectURL(file), kind: file.type.startsWith('video') ? 'video' : 'photo', file,
-    }))
-    setFiles((all) => [...all, ...added])
-    for (const { key, file } of added) {
-      const update = (change) => setFiles((all) => all.map((f) => (f.key === key ? { ...f, ...change } : f)))
-      try {
-        const media = await api.upload(await shrinkPhoto(file), 'post')
-        update({ id: media.id })
-      } catch (error) {
-        update({ error })
-      }
-    }
-  }
-  function removeFile(file) {
-    URL.revokeObjectURL(file.uri)
-    setFiles((all) => all.filter((f) => f.key !== file.key))
-  }
 
-  const publish = useAction(() => api.post('/posts', {
-    body: body.trim(),
-    media_ids: files.filter((f) => f.id).map((f) => f.id),
-    ...(link.trim() && { link_url: link.trim() }),
-    ...(movie && { movie_id: movie }),
-    ...(club && { club_id: club.id, is_announcement: announcement }),
-  }), {
-    refresh: ['/posts', '/profiles', '/points'],
-    onSuccess: (post) => {
-      goBack()
-      if (post.status === 'pending') Alert.alert(t('post.inReview'))
-    },
-  })
-  const failed = files.find((f) => f.error)
-  const ready = body.trim() || link.trim() || files.some((f) => f.id)
-  const canAnnounce = club?.membership?.role === 'admin' && club.membership.permissions.includes('publish')
-
-  return (
-    <Page>
-      {club && <Txt color="accent">{t('post.inClub', { club: club.name })}</Txt>}
-      <Field value={body} onChange={setBody} placeholder={t('post.placeholder')} multiline maxLength={3000} autoFocus />
-      {files.length > 0 && (
-        <div className="files">
-          {files.map((file) => (
-            <div key={file.key} className="file">
-              {file.kind === 'photo' ? <img src={file.uri} alt="" className="file-thumb" /> : <div className="file-thumb" />}
-              <Txt kind="small" color={file.error ? 'bad' : 'muted'}>{t(file.error ? 'post.uploadFailed' : file.id ? 'post.uploaded' : 'post.uploading')}</Txt>
-              <IconButton icon="x" size={18} label={t('common.remove')} onClick={() => removeFile(file)} />
-            </div>
-          ))}
-        </div>
-      )}
-      {failed && <Notice bad>{errorText(failed.error)}</Notice>}
-      <Row className="wrap">
-        <FileButton kind="secondary" icon="image" title={t('post.addPhotos')} accept="image/jpeg,image/png,image/webp" multiple
-          disabled={uploading || files.length >= 6 || files.some((f) => f.kind === 'video')} onFiles={addFiles} />
-        <FileButton kind="secondary" icon="circle-play" title={t('post.addVideo')} accept="video/mp4" disabled={uploading || files.length > 0} onFiles={addFiles} />
-      </Row>
-      <Field label={t('post.link')} value={link} onChange={setLink} placeholder="https://" type="url" autoCapitalize="none" hint={t('common.optional')} />
-      {movies.length > 0 && <Choices optional label={t('post.movie')} options={movies.map((m) => ({ id: m.id, name: pick(m, 'title') }))} value={movie} onChange={setMovie} />}
-      {canAnnounce && <Toggle label={t('club.makeAnnouncement')} hint={t('club.makeAnnouncementHint')} value={announcement} onChange={setAnnouncement} />}
-      <Button title={t('post.publish')} busy={publish.isPending} disabled={!ready || uploading} onClick={() => publish.mutate()} />
-    </Page>
-  )
-}
-
-export function CreatePostPage() {
-  const [params] = useSearchParams()
-  const clubId = params.get('club')
-  const club = useGet(`/fan-clubs/${clubId}`, { enabled: Boolean(clubId) })
-  if (clubId && club.isPending) return <Loading />
-  if (clubId && club.error) return <Problem error={club.error} onRetry={club.refetch} />
-  return <CreatePost club={clubId ? club.data : null} startMovie={params.get('movie')} />
-}
+export { CreatePostPage } from './CreatePostPage'
 
 const REPORT_REASONS = ['spam', 'harassment', 'hate', 'nudity', 'violence', 'impersonation', 'scam', 'copyright', 'other']
 

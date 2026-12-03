@@ -16,7 +16,9 @@ const rights = { name: 'image_rights', label: 'Image owner or permission', max: 
 const availability = { name: 'availability', label: 'Availability', type: 'select', required: true, initial: 'available', options: options('available', 'region_restricted', 'unavailable') }
 const link = (key, text, extra) => ({ name: key, label: text, url: true, max: 1000, required: true, hint: 'A full https:// link on an approved domain.', ...extra })
 
-const LIVE_KINDS = { tv: 'Live TV', ott: 'Free OTT', fm: 'FM radio' }
+const LIVE_KINDS = { tv: 'Live TV', news: 'Live news', fm: 'Live radio', ott: 'Free OTT', website: 'Film news website' }
+const PROFESSIONS = options('actor', 'actress', 'director', 'music_director', 'singer', 'dancer', 'producer', 'comedian', 'villain', 'other')
+const logo = { name: 'logo_media_id', label: 'Logo', type: 'media', nullable: true }
 
 const c = (key, text, type) => ({ key, label: text, type })
 const live = c('is_active', 'Shown', 'bool')
@@ -37,13 +39,15 @@ export const RESOURCES = {
   celebrities: {
     title: 'Celebrities', one: 'celebrity',
     columns: [c('name', 'Name'), c('name_te', 'Telugu name'), c('profession', 'Profession', 'label'), live],
-    fields: [name, nameTe, { name: 'profession', label: 'Profession', type: 'select', required: true, options: options('actor', 'actress', 'director', 'other') },
+    fields: [name, nameTe, { name: 'profession', label: 'Profession', type: 'select', required: true, options: PROFESSIONS },
       { name: 'bio', label: 'Short bio', type: 'textarea', max: 2000 }, { name: 'photo_media_id', label: 'Photo', type: 'media', nullable: true }, rights, active],
   },
   genres: { title: 'Genres', one: 'genre', columns: [c('name', 'Name'), c('name_te', 'Telugu name')], fields: [name, nameTe] },
   'ticket-providers': {
-    title: 'Ticket providers', one: 'provider', description: 'Removing a domain immediately hides every link that uses it.',
-    columns: [c('name', 'Name'), c('domains', 'Approved domains'), c('sort_order', 'Position', 'number'), live], fields: [name, domains, order, active],
+    title: 'Ticket providers', one: 'provider', description: 'Shown on Book Tickets. Removing a domain immediately hides every link that uses it.',
+    columns: [c('name', 'Name'), c('description', 'Description'), c('domains', 'Approved domains'), c('sort_order', 'Position', 'number'), live],
+    fields: [name, { name: 'description', label: 'Description', max: 200 }, domains, link('homepage_url', 'Homepage', { required: false, nullable: true }),
+      { name: 'city_url', label: 'Link for a city', max: 300, hint: 'Optional. Write {city} where the city goes, such as https://in.bookmyshow.com/explore/movies-{city}' }, logo, order, active],
   },
   'ticket-links': {
     title: 'Booking links', one: 'booking link', description: 'Members book on the provider’s own site. Tickets are never sold here.',
@@ -53,8 +57,8 @@ export const RESOURCES = {
       link('url', 'Booking page'), { name: 'city', label: 'City', max: 80, hint: 'Leave blank to show it in every city.' }, order, active],
   },
   'ott-platforms': {
-    title: 'OTT platforms', one: 'platform', columns: [c('name', 'Name'), c('homepage_url', 'Homepage'), c('domains', 'Approved domains'), c('sort_order', 'Position', 'number'), live],
-    fields: [name, link('homepage_url', 'Homepage'), domains, order, active],
+    title: 'OTT platforms', one: 'platform', columns: [c('name', 'Name'), c('tagline', 'Tagline'), c('homepage_url', 'Homepage'), c('sort_order', 'Position', 'number'), live],
+    fields: [name, { name: 'tagline', label: 'Tagline', max: 120, hint: 'Such as “Movies, Series & Originals”.' }, link('homepage_url', 'Homepage'), domains, logo, order, active],
   },
   'ott-releases': {
     title: 'OTT releases', one: 'release', description: 'A release needs an official source before it can be shown as confirmed.',
@@ -69,6 +73,14 @@ export const RESOURCES = {
       { name: 'region_note', label: 'Region note', max: 300, hint: 'For example, “Not available outside India”.' },
       { name: 'movie_id', label: 'Related movie', type: 'remote', source: from('movies'), nullable: true, hint: 'Links this release to fan posts about the movie.' },
       { name: 'synopsis', label: 'Short synopsis', type: 'textarea', max: 1000 }, { name: 'poster_media_id', label: 'Poster', type: 'media', nullable: true }, rights, featured, active],
+  },
+  'club-categories': {
+    title: 'Club categories', one: 'category', description: 'The categories on the Clubs tab, such as Hero or Movie Lovers. “Top” lists the official clubs of stars with the chosen profession.',
+    columns: [c('name', 'Name'), c('tagline', 'Tagline'), c('profession', 'Top stars', 'label'), c('sort_order', 'Position', 'number'), live],
+    fields: [name, nameTe, { name: 'name_hi', label: 'Name in Hindi', max: 60 }, { name: 'tagline', label: 'Tagline', max: 120 },
+      { name: 'profession', label: 'Top stars are', type: 'select', nullable: true, options: PROFESSIONS, hint: 'Leave empty for categories without stars, such as Movie Lovers.' },
+      { name: 'club_id', label: 'The category’s own club', type: 'remote', source: from('clubs'), nullable: true, hint: 'Members join this club from the category page.' },
+      { name: 'banner_media_id', label: 'Banner', type: 'media', nullable: true }, order, active],
   },
   designations: {
     title: 'Designations', one: 'designation',
@@ -90,11 +102,13 @@ export const RESOURCES = {
     fields: [{ ...title, max: 80 }, { ...titleTe, max: 80 }, link('url', 'YouTube link', { hint: 'A youtube.com or youtu.be link, such as a playlist or search.' }), order, active],
   },
   'live-links': {
-    title: 'Live TV, OTT and FM', one: 'link', description: 'Free links that members open outside ALLU BABA. Only add links the client has confirmed are official and free.',
-    columns: [{ key: 'kind', label: 'Type', render: (r) => LIVE_KINDS[r.kind] }, c('name', 'Name'), c('url', 'Link'), c('language', 'Language'), c('sort_order', 'Position', 'number'), live],
+    title: 'Live TV, news, radio and websites', one: 'link',
+    description: 'Discover lists these in groups. Members open them outside ALLU BABA. Only add links the client has confirmed are official. A channel without a link shows “Link coming soon”.',
+    columns: [{ key: 'kind', label: 'Type', render: (r) => LIVE_KINDS[r.kind] }, c('group', 'Group'), c('name', 'Name'), c('url', 'Link'), c('language', 'Language'), c('sort_order', 'Position', 'number'), live],
     fields: [{ name: 'kind', label: 'Type', type: 'select', required: true, initial: 'tv', options: Object.entries(LIVE_KINDS).map(([id, name]) => ({ id, name })) },
-      name, { name: 'description', label: 'Description', max: 300 }, link('url', 'Link', { hint: 'A full https:// link to the official stream or site.' }),
-      { ...language, required: false, nullable: true, initial: '' }, order, active],
+      { name: 'group', label: 'Group', max: 80, hint: 'Such as “Telugu news”. Items with the same group are shown together.' },
+      name, { name: 'description', label: 'Description', max: 300 }, link('url', 'Link', { required: false, nullable: true, hint: 'A full https:// link to the official stream or site. Leave blank until you have one.' }),
+      { ...language, required: false, nullable: true, initial: '' }, logo, order, active],
   },
   'youtube-channels': {
     title: 'YouTube channels', one: 'channel', columns: [c('name', 'Name'), c('url', 'Link'), c('is_featured', 'Featured', 'bool'), c('sort_order', 'Position', 'number'), live],
@@ -139,8 +153,10 @@ export const RESOURCES = {
     fields: [name, nameTe, { name: 'description', label: 'Description', type: 'textarea', max: 500 }, { name: 'cost', label: 'Cost in AB coins', type: 'number', min: 1, required: true }, { ...active, initial: false }],
   },
   banners: {
-    title: 'Banners', one: 'banner', columns: [c('title', 'Title'), c('starts_at', 'Starts', 'datetime'), c('ends_at', 'Ends', 'datetime'), c('sort_order', 'Position', 'number'), live],
-    fields: [{ ...title, max: 120 }, { ...titleTe, max: 120 }, link('link_url', 'Link', { required: false, nullable: true, hint: 'A full https:// link.' }), { name: 'media_id', label: 'Image', type: 'media', nullable: true },
+    title: 'Banners', one: 'banner', description: 'Home banners slide by at the top of Home. Login shows up to four. Tickets shows the first one.',
+    columns: [c('title', 'Title'), c('placement', 'Where', 'label'), c('starts_at', 'Starts', 'datetime'), c('ends_at', 'Ends', 'datetime'), c('sort_order', 'Position', 'number'), live],
+    fields: [{ ...title, max: 120 }, { ...titleTe, max: 120 },
+      { name: 'placement', label: 'Where it shows', type: 'select', required: true, initial: 'home', options: [{ id: 'home', name: 'Home' }, { id: 'login', name: 'Login' }, { id: 'tickets', name: 'Book Tickets' }] }, link('link_url', 'Link', { required: false, nullable: true, hint: 'A full https:// link.' }), { name: 'media_id', label: 'Image', type: 'media', nullable: true },
       { name: 'starts_at', label: 'Starts', type: 'datetime', nullable: true }, { name: 'ends_at', label: 'Ends', type: 'datetime', nullable: true }, order, { ...active, initial: false }],
   },
   'language-strings': {

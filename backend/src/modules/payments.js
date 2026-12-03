@@ -274,13 +274,32 @@ export async function currentSubscription(userId, tx = db) {
   }
 }
 
-s.get('/subscriptions/plans', { summary: 'Available plans, benefits and terms' }, async () => ({
-  enabled: paymentsAvailable && await setting('subscriptions_enabled'),
-  items: (await db.find('subscription_plans', { is_active: true }, { sort: { sort_order: 1, name: 1 } })).map((p) => ({
-    id: p.id, key: p.key, name: p.name, name_te: p.name_te, price: p.price, validity_days: p.validity_days, benefits: p.benefits, benefits_te: p.benefits_te,
-    fotd_discount_percent: p.fotd_discount_percent, terms: p.terms,
-  })),
-}))
+/**
+ * Each Fan of the Day booking gives one membership discount. A booking can be used again if that payment failed.
+ * Returns the booking to use and the percentage, or null.
+ */
+async function fotdMembershipDiscount(tx, userId) {
+  const percent = await setting('fotd_subscription_discount_percent', tx)
+  if (!percent) return null
+  const bookings = await tx.find('fan_of_day_bookings', { user_id: userId, status: { $in: ['confirmed', 'completed'] } }, { sort: { created_at: 1 } })
+  for (const booking of bookings) {
+    const used = booking.subscription_discount_payment_id && await tx.one('payments', { id: booking.subscription_discount_payment_id })
+    if (!used || ['failed', 'cancelled'].includes(used.status)) return { booking, percent }
+  }
+  return null
+}
+
+s.get('/subscriptions/plans', { summary: 'Available plans, benefits and terms, with your price if you have a Fan of the Day discount' }, async ({ user }) => {
+  const discount = user ? await fotdMembershipDiscount(db, user.id) : null
+  return {
+    enabled: paymentsAvailable && await setting('subscriptions_enabled'),
+    fotd_discount_percent: discount?.percent ?? 0,
+    items: (await db.find('subscription_plans', { is_active: true }, { sort: { sort_order: 1, name: 1 } })).map((p) => ({
+      id: p.id, key: p.key, name: p.name, name_te: p.name_te, price: p.price, your_price: discount ? discounted(p.price, discount.percent) : p.price,
+      validity_days: p.validity_days, benefits: p.benefits, benefits_te: p.benefits_te, fotd_discount_percent: p.fotd_discount_percent, terms: p.terms,
+    })),
+  }
+})
 
 s.get('/subscriptions/me', { summary: 'Your current plan and past plans', auth: 'user' }, async ({ user }) => {
   const rows = await db.find('subscriptions', { user_id: user.id, status: { $ne: 'pending' } }, { sort: { created_at: -1 }, limit: 50 })
@@ -304,11 +323,16 @@ s.post('/subscriptions', {
   if (!plan) throw notFound('Plan')
   const other = await tx.exists('subscriptions', { user_id: user.id, status: 'active', expires_at: { $gt: new Date() }, plan_id: { $ne: plan.id } })
   if (other) throw conflict('You can change plans once your current one ends.', 'DIFFERENT_PLAN_ACTIVE')
+  const discount = await fotdMembershipDiscount(tx, user.id)
   return {
-    amount: plan.price, description: `ALLU BABA ${plan.name} membership`,
-    link: (t, paymentId) => t.insert('subscriptions', {
-      user_id: user.id, plan_id: plan.id, payment_id: paymentId, validity_days: plan.validity_days, status: 'pending', starts_at: null, expires_at: null,
-    }),
+    amount: discount ? discounted(plan.price, discount.percent) : plan.price, description: `ALLU BABA ${plan.name} membership`,
+    link: async (t, paymentId) => {
+      await t.insert('subscriptions', {
+        user_id: user.id, plan_id: plan.id, payment_id: paymentId, validity_days: plan.validity_days, status: 'pending', starts_at: null, expires_at: null,
+        fotd_discount_booking_id: discount?.booking.id ?? null,
+      })
+      if (discount) await t.update('fan_of_day_bookings', { id: discount.booking.id }, { $set: { subscription_discount_payment_id: paymentId } })
+    },
   }
 }))
 
@@ -331,6 +355,8 @@ f.get('/fan-of-the-day', { summary: "Today's Fan of the Day" }, async ({ user })
       items.push({
         id: b.id, message: b.message, slot_date: slot.slot_date, label: slot.label, ends_at: slot.ends_at, user_id: b.user_id,
         username: p.username, display_name: p.display_name, city: p.show_city ? p.city : '', avatar_url: publicMediaUrl(p.avatar_media_id),
+        // Fans of the Day can promote their Instagram page.
+        instagram_url: p.instagram_url ?? null,
         // The star they're the biggest fan of, shown as a hashtag such as #ArjunVelluriFan.
         fan_of: stars.has(p.fan_of_celebrity_id) ? { name: stars.get(p.fan_of_celebrity_id).name, name_te: stars.get(p.fan_of_celebrity_id).name_te ?? '' } : null,
       })

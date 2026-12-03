@@ -38,7 +38,8 @@ export function FanOfTheDayBanner() {
   const fans = useGet('/fan-of-the-day').data?.items ?? []
   // The showpiece of the day: a poster-red ticket stub.
   return fans.map((fan) => (
-    <Ticket key={fan.id} tone="red" to={`/u/${fan.user_id}`} label={`${t('discover.FanOfTheDay')}: ${fan.display_name}`} className="fan-banner"
+    <div key={fan.id} className="fan-banner-wrap">
+    <Ticket tone="red" to={`/u/${fan.user_id}`} label={`${t('discover.FanOfTheDay')}: ${fan.display_name}`} className="fan-banner"
       stub={<span className="wiggle"><Icon name="trophy" color="onRed" size={32} /></span>}>
       <Row className="fan">
         <span className="ring"><Avatar person={fan} size={68} /></span>
@@ -49,6 +50,9 @@ export function FanOfTheDayBanner() {
       </Row>
       {fan.message || fan.city ? <Txt color="onRed" lines={2} className="quote">{fan.message || fan.city}</Txt> : null}
     </Ticket>
+    {/* Fans of the Day can promote their Instagram page. */}
+    {fan.instagram_url ? <Button kind="secondary" icon="camera" title={t('fotd.instagram')} href={fan.instagram_url} className="fan-instagram" /> : null}
+    </div>
   ))
 }
 

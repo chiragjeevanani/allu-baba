@@ -166,7 +166,7 @@ export function JobScreen() {
       },
     ]);
   const applyUrl =
-    job &&
+    job?.apply_value &&
     {
       email: `mailto:${job.apply_value}`,
       phone: `tel:${job.apply_value.replace(/[\s-]/g, '')}`,
@@ -195,8 +195,15 @@ export function JobScreen() {
           <Notice>{t('jobs.safety')}</Notice>
           {job.status === 'approved' && (
             <Section title={t('jobs.apply')}>
-              <Txt selectable>{job.apply_value}</Txt>
-              <Button
+              {job.contact_locked ? (
+                <>
+                  <Notice>{t('jobs.locked')}</Notice>
+                  <Button icon="crown" title={t('membership.see')} onPress={() => memberOnly(() => navigation.navigate('Membership'))} />
+                </>
+              ) : (
+                <Txt selectable>{job.apply_value}</Txt>
+              )}
+              {!job.contact_locked && <Button
                 icon="external-link"
                 title={t(`jobs.apply.${job.apply_method}`)}
                 onPress={() => {
@@ -204,7 +211,7 @@ export function JobScreen() {
                   if (ready && !job.is_mine) api.post(`/jobs/${job.id}/applied`).catch(() => {});
                   openLink(applyUrl, t('error.link'));
                 }}
-              />
+              />}
             </Section>
           )}
           {job.is_mine ? (

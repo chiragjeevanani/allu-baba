@@ -10,6 +10,7 @@ import {
   reasonBody, setting, text, todayIST, urlAllowed, where,
 } from '../lib/util.js'
 import { namesOf } from './moderation.js'
+import { currentSubscription } from './payments.js'
 
 // ───────────── Jobs ─────────────
 const j = api('jobs')
@@ -57,6 +58,21 @@ async function withCategory(rows) {
   return rows.map((x) => ({ ...x, category: categories.get(x.category_id)?.name, category_te: categories.get(x.category_id)?.name_te }))
 }
 const publicJob = ({ risk_flags: _f, reviewed_by: _b, submitted_by: _s, review_reason: _r, ...job }) => job
+
+/**
+ * Members with a plan see the phone number or email to apply with. Everyone else sees that a contact exists.
+ * Links to an application page are always shown. Returns a function that hides what the viewer can't see.
+ */
+async function contactFor(user) {
+  const open = !(await setting('job_contact_requires_subscription')) || Boolean(user && await currentSubscription(user.id))
+  return (job, mine = false) => (open || mine || job.apply_method === 'url' ? { ...job, contact_locked: false } : { ...job, apply_value: null, contact_locked: true })
+}
+
+/** Of the given members, those with an active plan. */
+async function withPlan(tx, userIds) {
+  const now = new Date()
+  return tx.distinct('subscriptions', 'user_id', { user_id: { $in: userIds }, status: 'active', starts_at: { $lte: now }, expires_at: { $gt: now } })
+}
 /** Approved, in date, and posted by someone who is not suspended. */
 const liveJobs = async () => ({ status: 'approved', deadline: { $gte: todayIST() }, submitted_by: { $nin: await db.distinct('users', 'id', { status: 'suspended' }) } })
 
@@ -64,22 +80,25 @@ j.get('/jobs/categories', { summary: 'Job categories' }, async () => ({
   items: (await db.find('job_categories', { is_active: true }, { sort: { name: 1 } })).map((c) => ({ id: c.id, name: c.name, name_te: c.name_te })),
 }))
 
-j.get('/jobs', { summary: 'Open jobs that have been approved', query: pageQuery.extend({ q: text(80, 0).optional(), category_id: id.optional(), location: text(80, 0).optional() }), paginated: true }, async ({ query }) => {
+j.get('/jobs', { summary: 'Open jobs that have been approved', query: pageQuery.extend({ q: text(80, 0).optional(), category_id: id.optional(), location: text(80, 0).optional() }), paginated: true }, async ({ user, query }) => {
+  const contact = await contactFor(user)
   const q = like(query.q)
   const match = { ...await liveJobs(), ...where({ category_id: query.category_id, location: like(query.location) }), ...(q && { $or: [{ title: q }, { organisation: q }] }) }
-  return paginate('jobs', match, query, { sort: { reviewed_at: -1, id: 1 }, map: async (rows) => (await withCategory(rows)).map(publicJob) })
+  return paginate('jobs', match, query, { sort: { reviewed_at: -1, id: 1 }, map: async (rows) => (await withCategory(rows)).map((job) => contact(publicJob(job))) })
 })
 j.get('/jobs/mine', { summary: 'Jobs you submitted, with review notes', auth: 'member', query: pageQuery, paginated: true }, ({ user, query }) =>
   paginate('jobs', { submitted_by: user.id }, query, { map: async (rows) => (await withCategory(rows)).map((job) => ({ ...publicJob(job), review_reason: job.review_reason })) }))
 // Members apply on the employer's own email, phone or site. Tapping Apply records the job, so members can keep track.
-j.get('/jobs/applied', { summary: 'Jobs you tapped Apply on, newest first', auth: 'member', query: pageQuery, paginated: true }, ({ user, query }) =>
-  paginatePipeline('job_applications', [
+j.get('/jobs/applied', { summary: 'Jobs you tapped Apply on, newest first', auth: 'member', query: pageQuery, paginated: true }, async ({ user, query }) => {
+  const contact = await contactFor(user)
+  return paginatePipeline('job_applications', [
     { $match: { user_id: user.id } },
     { $lookup: { from: 'jobs', localField: 'job_id', foreignField: 'id', as: 'job' } },
     { $unwind: '$job' },
     { $replaceRoot: { newRoot: { $mergeObjects: ['$job', { applied_at: '$created_at' }] } } },
     { $sort: { applied_at: -1, id: 1 } },
-  ], query, { map: async (rows) => (await withCategory(rows)).map((job) => ({ ...publicJob(job), applied_at: job.applied_at })) }))
+  ], query, { map: async (rows) => (await withCategory(rows)).map((job) => contact({ ...publicJob(job), applied_at: job.applied_at })) })
+})
 j.post('/jobs/:id/applied', { summary: 'Record that you applied for a job', auth: 'member', params: idParams }, async ({ user, params }) => {
   if (!(await db.exists('jobs', { id: params.id, ...await liveJobs() }))) throw notFound('Job')
   await db.insertIfNew('job_applications', { user_id: user.id, job_id: params.id }, {})
@@ -90,10 +109,14 @@ j.get('/jobs/:id', { summary: 'View a job', params: idParams }, async ({ user, p
   if (!found) throw notFound('Job')
   const [row] = await withCategory([found])
   const mine = row.submitted_by === user?.id
-  return { ...publicJob(row), is_mine: mine, ...(mine && { review_reason: row.review_reason }) }
+  const contact = await contactFor(user)
+  return { ...contact(publicJob(row), mine), is_mine: mine, ...(mine && { review_reason: row.review_reason }) }
 })
 j.post('/jobs', { summary: 'Submit a job for Super Admin review', auth: 'contributor', limit: 'strict', status: 201, body: jobBody }, ({ user, body }) => transaction(async (tx) => {
   if (!(await setting('job_submissions_enabled', tx))) throw forbidden('Job submissions are closed right now.')
+  if (await setting('job_posting_requires_subscription', tx) && !(await currentSubscription(user.id, tx))) {
+    throw forbidden('Become a member to post film jobs.', 'SUBSCRIPTION_REQUIRED')
+  }
   const today = await tx.count('jobs', { submitted_by: user.id, created_at: { $gt: new Date(Date.now() - 86_400_000) } })
   if (today >= 5) throw new ApiError(429, 'JOB_LIMIT', 'You can submit up to 5 jobs a day.')
   await checkJob(tx, body)
@@ -149,7 +172,9 @@ ja.post('/admin/jobs/:id/decision', {
   const type = body.status === 'expired' ? 'job_closed' : `job_${body.status}`
   await notify(tx, job.submitted_by, type, { job: job.title, jobId: job.id, reason: body.reason }, `job:${job.id}:${body.status}:${job.updated_at.getTime()}`)
   if (body.status === 'approved') {
-    const matches = await tx.distinct('user_job_interests', 'user_id', { category_id: job.category_id, user_id: { $ne: job.submitted_by } })
+    // Job alerts are a membership benefit.
+    const interested = await tx.distinct('user_job_interests', 'user_id', { category_id: job.category_id, user_id: { $ne: job.submitted_by } })
+    const matches = await setting('job_alerts_require_subscription', tx) ? await withPlan(tx, interested) : interested
     await notify(tx, matches, 'job_match', { job: job.title, jobId: job.id }, `job_match:${job.id}`)
   }
   await audit(tx, req, `job.${body.status}`, 'job', job.id, body.reason)

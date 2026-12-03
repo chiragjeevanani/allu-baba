@@ -104,7 +104,8 @@ function FanCard() {
 
 /** The banners from the admin panel slide by on their own, under the logo and the top buttons. */
 function Hero({ onMenu }) {
-  const { t, banners, ready, pick } = useApp();
+  const { t, banners: allBanners, ready, pick } = useApp();
+  const banners = allBanners.filter(b => (b.placement ?? 'home') === 'home');
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
@@ -370,6 +371,7 @@ export function PremiumCard() {
 }
 
 const MENU = [
+  ['user', 'me.title', 'Me', true],
   ['bell', 'tabs.Alerts', 'Alerts', true],
   ['trophy', 'discover.FanOfTheDay', 'FanOfTheDay'],
   ['clapperboard', 'discover.Movies', 'Movies'],

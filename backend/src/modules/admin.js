@@ -335,6 +335,8 @@ const SETTINGS = {
   referral_qualifying_event: z.enum(['onboarding', 'first_post']), referral_daily_review_threshold: z.number().int().min(1).max(1000),
   appeals_enabled: z.boolean(), terms_version: text(40), support_contact: text(200, 0),
   club_posting_requires_subscription: z.boolean(), super_hide_daily_limit: z.number().int().min(0).max(500),
+  job_posting_requires_subscription: z.boolean(), job_contact_requires_subscription: z.boolean(), job_alerts_require_subscription: z.boolean(), club_creation_requires_subscription: z.boolean(),
+  fotd_subscription_discount_percent: z.number().int().min(0).max(90),
 }
 r.get('/admin/settings', { summary: 'Platform settings', permission: 'settings' }, async () => ({ items: await db.find('app_settings', {}, { sort: { key: 1 } }) }))
 r.put('/admin/settings/:key', {

@@ -68,7 +68,7 @@ export function JobPage() {
   const confirmClose = () => Alert.alert(t('jobs.close'), t('jobs.closeHint'), [
     { text: t('common.cancel'), style: 'cancel' }, { text: t('jobs.close'), style: 'destructive', onPress: () => close.mutate() },
   ])
-  const applyUrl = job && { email: `mailto:${job.apply_value}`, phone: `tel:${job.apply_value.replace(/[\s-]/g, '')}`, url: job.apply_value }[job.apply_method]
+  const applyUrl = job?.apply_value && { email: `mailto:${job.apply_value}`, phone: `tel:${job.apply_value.replace(/[\s-]/g, '')}`, url: job.apply_value }[job.apply_method]
   return (
     <Page result={result}>
       {job && (
@@ -86,10 +86,19 @@ export function JobPage() {
           <Notice>{t('jobs.safety')}</Notice>
           {job.status === 'approved' && (
             <Section title={t('jobs.apply')}>
-              <Txt>{job.apply_value}</Txt>
-              {/* Kept in Jobs Applied, so members can keep track. */}
-              <Button icon="external-link" title={t(`jobs.apply.${job.apply_method}`)} href={applyUrl}
-                onClick={() => ready && !job.is_mine && api.post(`/jobs/${job.id}/applied`).catch(() => {})} />
+              {job.contact_locked ? (
+                <>
+                  <Notice>{t('jobs.locked')}</Notice>
+                  <Button icon="crown" title={t('membership.see')} to="/membership" />
+                </>
+              ) : (
+                <>
+                  <Txt>{job.apply_value}</Txt>
+                  {/* Kept in Jobs Applied, so members can keep track. */}
+                  <Button icon="external-link" title={t(`jobs.apply.${job.apply_method}`)} href={applyUrl}
+                    onClick={() => ready && !job.is_mine && api.post(`/jobs/${job.id}/applied`).catch(() => {})} />
+                </>
+              )}
             </Section>
           )}
           {job.is_mine ? (

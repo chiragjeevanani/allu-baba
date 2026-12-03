@@ -115,6 +115,11 @@ const INDEXES = [
   ['designations', { key: 1 }, { unique: true, partialFilterExpression: isText('key') }],
   ['designations', { sort_order: 1 }],
   ['migrations', { key: 1 }, { unique: true }],
+  ['club_categories', { key: 1 }, { unique: true, partialFilterExpression: isText('key') }],
+  ['club_categories', { sort_order: 1 }],
+  ['fan_clubs', { category_id: 1 }],
+  ['users', { last_seen_at: 1 }],
+  ['live_links', { kind: 1, group: 1, sort_order: 1 }],
   ['user_profiles', { designation_id: 1 }],
   ['post_shares', { post_id: 1, user_id: 1 }, { unique: true }],
   ['job_applications', { user_id: 1, job_id: 1 }, { unique: true }],
@@ -149,8 +154,11 @@ const REFERENCE = [
     ['Production', 'నిర్మాణం'], ['Writing', 'రచన'], ['Makeup', 'మేకప్'], ['Costume', 'కాస్ట్యూమ్'], ['Sound', 'సౌండ్'], ['Other film roles', 'ఇతర సినిమా ఉద్యోగాలు'],
   ].map(([name, name_te]) => ({ name, name_te, is_active: true }))],
   ['ticket_providers', ['name'], [
-    ['BookMyShow', ['bookmyshow.com'], 1], ['District', ['district.in'], 2], ['PVR', ['pvrcinemas.com'], 3], ['INOX', ['inoxmovies.com'], 4],
-  ].map(([name, domains, sort_order]) => ({ name, domains, sort_order, is_active: true }))],
+    ['BookMyShow', ['bookmyshow.com'], 1, 'https://in.bookmyshow.com', 'https://in.bookmyshow.com/explore/movies-{city}', 'Movie tickets, showtimes and seat selection'],
+    ['District', ['district.in'], 2, 'https://www.district.in', 'https://www.district.in/movies/', 'Movie tickets, live showtimes and seat selection'],
+    ['TicketNew', ['ticketnew.com'], 3, 'https://ticketnew.com', 'https://ticketnew.com/movies/{city}', 'Movie tickets, showtimes and upcoming releases'],
+    ['PVR INOX', ['pvrcinemas.com', 'inoxmovies.com'], 4, 'https://www.pvrcinemas.com', 'https://www.pvrcinemas.com/', 'Official PVR INOX cinema booking and showtimes'],
+  ].map(([name, domains, sort_order, homepage_url, city_url, description]) => ({ name, domains, sort_order, homepage_url, city_url, description, logo_media_id: null, is_active: true }))],
   ['ott_platforms', ['name'], [
     ['Netflix', 'https://www.netflix.com', ['netflix.com']], ['Amazon Prime Video', 'https://www.primevideo.com', ['primevideo.com', 'amazon.in']],
     ['JioHotstar', 'https://www.hotstar.com', ['hotstar.com', 'jiohotstar.com']], ['ZEE5', 'https://www.zee5.com', ['zee5.com']],
@@ -162,6 +170,21 @@ const REFERENCE = [
     { key: 'regular', name: 'Regular', name_te: 'రెగ్యులర్', price: 9900, validity_days: 30, sort_order: 1, can_hide_club_posts: false },
     { key: 'super', name: 'Super', name_te: 'సూపర్', price: 19900, validity_days: 30, sort_order: 2, can_hide_club_posts: true },
   ].map((p) => ({ benefits: [], benefits_te: [], fotd_discount_percent: 0, terms: '', is_active: false, can_post_in_clubs: true, animated_reactions: true, verified_badge: true, ...p }))],
+  // Club categories, from the client's Clubs sheet. profession lists that kind of star under "Top" on the category page.
+  ['club_categories', ['key'], [
+    ['hero', 'Hero', 'హీరో', 'हीरो', 'actor', 'Celebrate Your Hero'],
+    ['heroine', 'Heroine', 'హీరోయిన్', 'हीरोइन', 'actress', 'Celebrate Our Heroines'],
+    ['director', 'Director', 'దర్శకుడు', 'निर्देशक', 'director', 'Directing Greatness'],
+    ['music_director', 'Music Director', 'సంగీత దర్శకుడు', 'संगीत निर्देशक', 'music_director', 'Feel the Music'],
+    ['singer', 'Singer', 'గాయకులు', 'गायक', 'singer', 'Voices We Love'],
+    ['dancer', 'Dancer', 'డ్యాన్సర్', 'डांसर', 'dancer', 'Move to the Beat'],
+    ['producer', 'Producer', 'నిర్మాత', 'निर्माता', 'producer', 'The Makers'],
+    ['comedian', 'Comedian', 'కమెడియన్', 'कॉमेडियन', 'comedian', 'Laugh Out Loud'],
+    ['villain', 'Villain', 'విలన్', 'विलेन', 'villain', 'Love to Hate'],
+    ['movie_lovers', 'Movie Lovers', 'సినిమా ప్రేమికులు', 'मूवी लवर्स', null, 'Live Cinema… Forever'],
+  ].map(([key, name, name_te, name_hi, profession, tagline], i) => ({
+    key, name, name_te, name_hi, profession, tagline, banner_media_id: null, club_id: null, sort_order: i + 1, is_active: true,
+  }))],
   // What members call themselves, chosen when they sign up. Admins can add and remove these. Some are only for members with a plan.
   ['designations', ['key'], [
     ['fan', 'Fan', 'అభిమాని', 'प्रशंसक', false], ['fan_area_president', 'Fan Area President', 'ఫ్యాన్ ఏరియా ప్రెసిడెంట్', 'फ़ैन एरिया प्रेसिडेंट', true],
@@ -190,6 +213,11 @@ const REFERENCE = [
     ['support_contact', '', 'Public grievance contact shown to members', true],
     ['club_posting_requires_subscription', true, 'Only members with a plan that allows it can post in fan clubs. Club admins can always post.', true],
     ['super_hide_daily_limit', 20, 'Posts a super member can hide in fan clubs each day', false],
+    ['job_posting_requires_subscription', true, 'Only members with a plan can post film jobs', true],
+    ['job_alerts_require_subscription', true, 'Only members with a plan get alerts about new jobs', true],
+    ['job_contact_requires_subscription', true, 'Only members with a plan see the phone number or email to apply for a job', true],
+    ['club_creation_requires_subscription', true, 'Only members with a plan can ask to create a fan club', true],
+    ['fotd_subscription_discount_percent', 10, 'Discount on one membership for each Fan of the Day booking (0 turns it off)', true],
   ].map(([key, value, description, is_public]) => ({ key, value, description, is_public }))],
   ['legal_pages', ['slug', 'language'], [
     ['terms', 'en', 'Terms of Use', 'Draft placeholder. The product owner must publish reviewed terms before launch.'],
@@ -208,6 +236,87 @@ const UPDATES = [
   ['2026-12-02-verified-badge', 'subscription_plans', { verified_badge: { $exists: false } }, { $set: { verified_badge: true } }],
 ]
 
+const TV = [
+  ['Telugu entertainment', 'te', [['ETV Telugu', 'https://freetv.studio/channel/ETVTelugu.in'], ['ETV Josh', 'https://freetv.studio/channel/ETVJosh.in'], ['ETV Plus'], ['ETV Comedy'],
+    ['ETV Cinema'], ['Star Maa'], ['Star Maa Movies'], ['Zee Telugu'], ['Mahaa Max'], ['Telugu One']]],
+  ['Hindi entertainment', 'hi', [['Colors'], ['Colors Cineplex'], ['Sony Entertainment Television'], ['Sony Aath'], ['Sony Max'], ['Dangal TV'], ['Dangal 2'],
+    ['DD National'], ['Shemaroo TV'], ['Shemaroo Umang'], ['E24']]],
+]
+const NEWS = [
+  ['Telugu news', 'te', [['TV9 Telugu'], ['NTV Telugu'], ['TV5 News'], ['ABN Andhra Jyothi'], ['ETV Andhra Pradesh'], ['ETV Telangana'], ['ETV News'], ['HMTV'],
+    ['V6 News'], ['Zee Telugu News'], ['T News'], ['Mahaa News']]],
+  ['Hindi news', 'hi', [['Aaj Tak'], ['ABP News'], ['India TV'], ['Zee News', 'https://freetv.studio/channel/ZeeNews.in'], ['DD News', 'https://freetv.studio/channel/DDNews.in'],
+    ['Times Now Navbharat'], ['Hindi Khabar'], ['India Today'], ['News18 India']]],
+]
+const WEBSITES = [
+  ['te', [['123telugu', 'https://www.123telugu.com'], ['Idlebrain', 'https://www.idlebrain.com'], ['GreatAndhra', 'https://www.greatandhra.com'],
+    ['Telugu Cinema', 'https://www.telugucinema.com'], ['Filmibeat Telugu', 'https://telugu.filmibeat.com'], ['Ragalahari', 'https://www.ragalahari.com'],
+    ['Telugu360', 'https://www.telugu360.com'], ['Cinejosh', 'https://www.cinejosh.com'], ['Track Tollywood', 'https://www.tracktollywood.com'], ['Mirchi9', 'https://www.mirchi9.com']]],
+  ['hi', [['Bollywood Hungama', 'https://www.bollywoodhungama.com'], ['Filmfare', 'https://www.filmfare.com'], ['Koimoi', 'https://www.koimoi.com'],
+    ['Pinkvilla', 'https://www.pinkvilla.com'], ['Bollywood Life', 'https://www.bollywoodlife.com'], ['Box Office India', 'https://boxofficeindia.com'],
+    ['Filmibeat Hindi', 'https://hindi.filmibeat.com'], ['Zee News Bollywood', 'https://zeenews.india.com/entertainment/bollywood'], ['India Forums', 'https://www.indiaforums.com'],
+    ['OTTplay', 'https://www.ottplay.com']]],
+]
+const linkRows = (kind, groups) => groups.flatMap(([group, language, items]) => items.map(([name, url], i) => ({
+  kind, group, name, language, url: url ?? null, description: '', logo_media_id: null, is_active: true, sort_order: i + 1,
+})))
+const ONCE = [
+  ['2026-12-03-live-links', async () => {
+    const rows = [
+      ...linkRows('tv', TV), ...linkRows('news', NEWS),
+      ...WEBSITES.flatMap(([language, items]) => items.map(([name, url], i) => ({
+        kind: 'website', group: language === 'te' ? 'Telugu film news' : 'Hindi film news', name, language, url, description: '', logo_media_id: null, is_active: true, sort_order: i + 1,
+      }))),
+      { kind: 'fm', group: 'Radio Garden', name: 'Radio Garden – Hyderabad', language: null, url: 'https://radio.garden/search?q=Hyderabad', description: 'Live radio stations in Hyderabad', logo_media_id: null, is_active: true, sort_order: 0 },
+    ]
+    for (const row of rows) await db.insertIfNew('live_links', { kind: row.kind, name: row.name }, row)
+  }],
+  ['2026-12-03-ott-platforms', async () => {
+    const add = [
+      ['Disney+ Hotstar', 'https://www.hotstar.com', ['hotstar.com'], 'Movies, Shows & Sports'], ['MX Player', 'https://www.mxplayer.in', ['mxplayer.in'], 'Movies, Shows & More'],
+      ['YouTube Premium', 'https://www.youtube.com/premium', ['youtube.com'], 'Ad-free Videos & Music'], ['Apple TV+', 'https://tv.apple.com', ['tv.apple.com', 'apple.com'], 'Originals & More'],
+    ]
+    for (const [i, [name, homepage_url, domains, tagline]] of add.entries()) {
+      await db.insertIfNew('ott_platforms', { name }, { homepage_url, domains, tagline, logo_media_id: null, sort_order: 20 + i, is_active: true })
+    }
+    const taglines = { Netflix: 'Movies, Series & Originals', 'Amazon Prime Video': 'Movies, Series & More', JioHotstar: 'Live Sports & Entertainment', ZEE5: 'Movies, Shows & Originals',
+      'Sony LIV': 'Live Sports & Entertainment', Aha: 'Telugu Entertainment', 'Sun NXT': 'South Indian Entertainment', ManoramaMAX: 'Malayalam Entertainment' }
+    for (const [name, tagline] of Object.entries(taglines)) await db.updateMany('ott_platforms', { name, tagline: { $exists: false } }, { $set: { tagline } })
+  }],
+  ['2026-12-03-ticket-providers', async () => {
+    // Databases from before 3 Dec: BookMyShow and District get their links, and PVR and INOX (now one company) make way for PVR INOX.
+    const info = {
+      BookMyShow: ['https://in.bookmyshow.com', 'https://in.bookmyshow.com/explore/movies-{city}', 'Movie tickets, showtimes and seat selection'],
+      District: ['https://www.district.in', 'https://www.district.in/movies/', 'Movie tickets, live showtimes and seat selection'],
+    }
+    for (const [name, [homepage_url, city_url, description]] of Object.entries(info)) {
+      await db.updateMany('ticket_providers', { name, homepage_url: { $exists: false } }, { $set: { homepage_url, city_url, description } })
+    }
+    await db.updateMany('ticket_providers', { name: { $in: ['PVR', 'INOX'] } }, { $set: { is_active: false } })
+  }],
+  ['2026-12-03-ticket-providers-pvr', async () => {
+    // A database that ran the first version of the update above may have PVR back, turned on.
+    await db.updateMany('ticket_providers', { name: { $in: ['PVR', 'INOX'] } }, { $set: { is_active: false } })
+  }],
+  ['2026-12-03-club-categories', async () => {
+    // Each category gets its own club, and existing clubs are sorted into a category.
+    for (const category of await db.find('club_categories', { club_id: null })) {
+      const name = `${category.name} Fans Club`
+      const club = await db.one('fan_clubs', { name_key: name.toLowerCase() }) ?? await db.insert('fan_clubs', {
+        name, name_key: name.toLowerCase(), description: `The home of every ${category.name.toLowerCase()} fan on ALLU BABA.`, rules: 'Be respectful. Celebrate, don’t attack other fans.',
+        category: 'topic', category_id: category.id, celebrity_id: null, movie_id: null, cover_media_id: null, visibility: 'public', status: 'approved',
+        is_official: false, review_reason: null, reviewed_by: null, reviewed_at: new Date(), created_by: null,
+      })
+      await db.update('club_categories', { id: category.id }, { $set: { club_id: club.id } })
+    }
+    const byProfession = new Map((await db.find('club_categories', {})).map((c) => [c.profession ?? 'movie_lovers', c.id]))
+    for (const club of await db.find('fan_clubs', { category_id: { $exists: false } })) {
+      const star = club.celebrity_id && await db.one('celebrities', { id: club.celebrity_id })
+      await db.update('fan_clubs', { id: club.id }, { $set: { category_id: byProfession.get(star?.profession) ?? byProfession.get('movie_lovers') ?? null } })
+    }
+  }],
+]
+
 export async function setup() {
   await connect()
   for (const name of COLLECTIONS) await db.col(name).createIndex({ id: 1 }, { unique: true, partialFilterExpression: has('id') })
@@ -218,6 +327,11 @@ export async function setup() {
   for (const [key, name, filter, update] of UPDATES) {
     if (await db.exists('migrations', { key })) continue
     await db.updateMany(name, filter, update)
+    await db.insert('migrations', { key })
+  }
+  for (const [key, run] of ONCE) {
+    if (await db.exists('migrations', { key })) continue
+    await run()
     await db.insert('migrations', { key })
   }
 }

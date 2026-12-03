@@ -151,8 +151,8 @@ s.get('/app/bootstrap', { summary: 'Public settings, languages, active banners a
     languages: (await db.find('languages', { ui_enabled: true }, { sort: { sort_order: 1 } })).map((l) => ({ code: l.code, name: l.name, native_name: l.native_name })),
     banners: (await db.find('banners', {
       is_active: true, $and: [{ $or: [{ starts_at: null }, { starts_at: { $lte: now } }] }, { $or: [{ ends_at: null }, { ends_at: { $gt: now } }] }],
-    }, { sort: { sort_order: 1, id: 1 }, limit: 10 }))
-      .map((b) => ({ id: b.id, title: b.title, title_te: b.title_te, link_url: b.link_url ?? null, image_url: publicMediaUrl(b.media_id) })),
+    }, { sort: { sort_order: 1, id: 1 }, limit: 30 }))
+      .map((b) => ({ id: b.id, title: b.title, title_te: b.title_te, placement: b.placement ?? 'home', link_url: b.link_url ?? null, image_url: publicMediaUrl(b.media_id) })),
     strings: (await db.find('language_strings')).reduce((all, x) => { (all[x.language] ??= {})[x.key] = x.value; return all }, {}),
   }
 })

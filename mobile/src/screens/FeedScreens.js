@@ -1,14 +1,12 @@
 import { useNavigation, useRoute } from '@react-navigation/native';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Image,
   KeyboardAvoidingView,
   Pressable,
   StyleSheet,
   TextInput,
   View,
 } from 'react-native';
-import { launchImageLibrary } from 'react-native-image-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import PagedList from '../components/PagedList';
 import PostCard from '../components/PostCard';
@@ -19,18 +17,15 @@ import {
   Field,
   IconButton,
   Loading,
-  Notice,
   Page,
   Problem,
   Row,
   Status,
-  Toggle,
   Txt,
 } from '../components/ui';
 import { useApp } from '../context/AppContext';
 import {
   useAction,
-  useErrorText,
   useFormat,
   useGet,
   useMemberOnly,
@@ -378,180 +373,7 @@ export function PostScreen() {
   );
 }
 
-export function CreatePostScreen() {
-  const { t, pick } = useApp();
-  const navigation = useNavigation();
-  const errorText = useErrorText();
-  const { club, movie: startMovie, choose: startWith } = useRoute().params ?? {};
-  const [body, setBody] = useState('');
-  const [link, setLink] = useState('');
-  const [movie, setMovie] = useState(startMovie ?? '');
-  const [announcement, setAnnouncement] = useState(false);
-  const [files, setFiles] = useState([]); // { key, uri, kind, id, error }
-  const movies = useGet('/movies?limit=20').data?.items ?? [];
-  const uploading = files.some(f => !f.id && !f.error);
-
-  async function upload(asset) {
-    const key = `${asset.uri}-${Date.now()}`;
-    const update = change =>
-      setFiles(all => all.map(f => (f.key === key ? { ...f, ...change } : f)));
-    setFiles(all => [
-      ...all,
-      {
-        key,
-        uri: asset.uri,
-        kind: asset.type?.startsWith('video') ? 'video' : 'photo',
-      },
-    ]);
-    try {
-      const media = await api.upload(asset, 'post');
-      update({ id: media.id });
-    } catch (error) {
-      update({ error });
-    }
-  }
-  async function choose(mediaType) {
-    const result = await launchImageLibrary({
-      mediaType,
-      selectionLimit: mediaType === 'video' ? 1 : 6 - files.length,
-      // Smaller photos upload faster. The server also limits them to 1600 pixels.
-      maxWidth: 1600,
-      maxHeight: 1600,
-      quality: 0.85,
-    });
-    if (result.errorCode) Alert.alert(t('error.photos'));
-    // One at a time, because the server limits how many uploads it handles at once.
-    for (const asset of result.assets ?? []) await upload(asset);
-  }
-  // The photo and video buttons on Home open the picker straight away.
-  const started = useRef(false);
-  useEffect(() => {
-    if (started.current || !startWith) return;
-    started.current = true;
-    choose(startWith === 'video' ? 'video' : 'photo');
-  });
-
-  const publish = useAction(
-    () =>
-      api.post('/posts', {
-        body: body.trim(),
-        media_ids: files.filter(f => f.id).map(f => f.id),
-        ...(link.trim() && { link_url: link.trim() }),
-        ...(movie && { movie_id: movie }),
-        ...(club && { club_id: club.id, is_announcement: announcement }),
-      }),
-    {
-      refresh: ['/posts', '/profiles', '/points'],
-      onSuccess: post => {
-        navigation.goBack();
-        if (post.status === 'pending') Alert.alert(t('post.inReview'));
-      },
-    },
-  );
-  const failed = files.find(f => f.error);
-  const ready = body.trim() || link.trim() || files.some(f => f.id);
-
-  return (
-    <Page>
-      {club && (
-        <Txt color={colors.accent}>{t('post.inClub', { club: club.name })}</Txt>
-      )}
-      <Field
-        value={body}
-        onChangeText={setBody}
-        placeholder={t('post.placeholder')}
-        multiline
-        maxLength={3000}
-        autoFocus
-      />
-      {files.length > 0 && (
-        <View style={s.files}>
-          {files.map(file => (
-            <View key={file.key} style={s.file}>
-              {file.kind === 'photo' ? (
-                <Image source={{ uri: file.uri }} style={s.thumb} />
-              ) : (
-                <View style={[s.thumb, s.videoThumb]} />
-              )}
-              <Txt kind="small" color={file.error ? colors.bad : colors.muted}>
-                {t(
-                  file.error
-                    ? 'post.uploadFailed'
-                    : file.id
-                    ? 'post.uploaded'
-                    : 'post.uploading',
-                )}
-              </Txt>
-              <IconButton
-                icon="x"
-                size={18}
-                label={t('common.remove')}
-                onPress={() =>
-                  setFiles(all => all.filter(f => f.key !== file.key))
-                }
-              />
-            </View>
-          ))}
-        </View>
-      )}
-      {failed && <Notice bad>{errorText(failed.error)}</Notice>}
-      <Row style={s.wrap}>
-        <Button
-          kind="secondary"
-          icon="image"
-          title={t('post.addPhotos')}
-          disabled={
-            uploading ||
-            files.length >= 6 ||
-            files.some(f => f.kind === 'video')
-          }
-          onPress={() => choose('photo')}
-        />
-        <Button
-          kind="secondary"
-          icon="circle-play"
-          title={t('post.addVideo')}
-          disabled={uploading || files.length > 0}
-          onPress={() => choose('video')}
-        />
-      </Row>
-      <Field
-        label={t('post.link')}
-        value={link}
-        onChangeText={setLink}
-        placeholder="https://"
-        keyboardType="url"
-        autoCapitalize="none"
-        autoCorrect={false}
-        hint={t('common.optional')}
-      />
-      {movies.length > 0 && (
-        <Choices
-          optional
-          label={t('post.movie')}
-          options={movies.map(m => ({ id: m.id, name: pick(m, 'title') }))}
-          value={movie}
-          onChange={setMovie}
-        />
-      )}
-      {club?.membership?.role === 'admin' &&
-        club.membership.permissions.includes('publish') && (
-          <Toggle
-            label={t('club.makeAnnouncement')}
-            hint={t('club.makeAnnouncementHint')}
-            value={announcement}
-            onChange={setAnnouncement}
-          />
-        )}
-      <Button
-        title={t('post.publish')}
-        busy={publish.isPending}
-        disabled={!ready || uploading}
-        onPress={() => publish.mutate()}
-      />
-    </Page>
-  );
-}
+export { CreatePostScreen } from './CreatePost';
 
 const REPORT_REASONS = [
   'spam',

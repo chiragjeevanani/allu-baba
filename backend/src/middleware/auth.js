@@ -11,6 +11,8 @@ export const signAccess = (userId, sessionId) =>
  * Loads the caller. The session, account status and roles are read from the database on every
  * request, so a suspension, logout or role change takes effect at once.
  */
+const lastSeen = new Map()
+
 export async function authenticate(req, _res, next) {
   const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1]
   if (!token) return next()
@@ -33,6 +35,12 @@ export async function authenticate(req, _res, next) {
   if (user.status === 'restricted' && user.restricted_until && user.restricted_until <= new Date()) user.status = 'active'
   user.permissions = permissionsFor(user.roles)
   req.user = user
+  const seen = lastSeen.get(user.id) ?? 0
+  if (Date.now() - seen > 120_000) {
+    lastSeen.set(user.id, Date.now())
+    db.update('users', { id: user.id }, { $set: { last_seen_at: new Date() } }).catch(() => {})
+    if (lastSeen.size > 50_000) lastSeen.clear()
+  }
   next()
 }
 

@@ -3,7 +3,7 @@ import { db, isDuplicate, lock, transaction } from '../db/index.js'
 import { attachMedia, publicMediaUrl, releaseMedia } from '../lib/media.js'
 import { api } from '../lib/route.js'
 import { assertAllowedUrl, audit, badRequest, byId, conflict, domain, httpsUrl, id, like, notFound, pageQuery, paginate, text, where } from '../lib/util.js'
-import { YOUTUBE_DOMAINS } from './content.js'
+import { LIVE_KINDS, PROFESSIONS, YOUTUBE_DOMAINS } from './content.js'
 
 /*
  * Audited create, read, update and delete for simple admin data. Collection and field names only ever
@@ -40,7 +40,7 @@ const RESOURCES = {
   },
   celebrities: {
     permission: 'movies', title: 'name', media: 'photo_media_id', check: needRights('photo_media_id'),
-    schema: { name: text(120), name_te: opt(120), profession: z.enum(['actor', 'actress', 'director', 'other']), bio: opt(2000), photo_media_id: optId, image_rights: opt(300), is_active: bool },
+    schema: { name: text(120), name_te: opt(120), profession: z.enum(PROFESSIONS), bio: opt(2000), photo_media_id: optId, image_rights: opt(300), is_active: bool },
     defaults: { name_te: '', bio: '', photo_media_id: null, image_rights: '', is_active: true },
     onDelete: {
       cascade: [['movie_cast', 'celebrity_id'], ['user_favourites', 'celebrity_id']],
@@ -62,8 +62,14 @@ const RESOURCES = {
     },
   },
   'ticket-providers': {
-    collection: 'ticket_providers', permission: 'tickets', title: 'name', schema: { name: text(80), domains, is_active: bool, sort_order: order },
-    defaults: { is_active: true, sort_order: 0 }, onDelete: { cascade: [['movie_ticket_links', 'provider_id']] },
+    collection: 'ticket_providers', permission: 'tickets', title: 'name', media: 'logo_media_id',
+    schema: {
+      name: text(80), domains, homepage_url: httpsUrl.nullish(), city_url: z.string().trim().max(300).regex(/^(https:\/\/\S+)?$/, 'Enter an https:// link').optional(),
+      description: opt(200), logo_media_id: optId, is_active: bool, sort_order: order,
+    },
+    defaults: { homepage_url: null, city_url: '', description: '', logo_media_id: null, is_active: true, sort_order: 0 },
+    // Links outside the approved domains are never shown, so changing the domains can't be refused here.
+    onDelete: { cascade: [['movie_ticket_links', 'provider_id']] },
   },
   'ticket-links': {
     collection: 'movie_ticket_links', permission: 'tickets', title: 'url',
@@ -73,8 +79,9 @@ const RESOURCES = {
     check: async (tx, row) => assertAllowedUrl(row.url, await domainsOf(tx, 'ticket_providers', row.provider_id), 'The booking link'),
   },
   'ott-platforms': {
-    collection: 'ott_platforms', permission: 'ott', title: 'name',
-    schema: { name: text(80), homepage_url: httpsUrl, domains, is_active: bool, sort_order: order }, defaults: { is_active: true, sort_order: 0 },
+    collection: 'ott_platforms', permission: 'ott', title: 'name', media: 'logo_media_id',
+    schema: { name: text(80), tagline: opt(120), homepage_url: httpsUrl, domains, logo_media_id: optId, is_active: bool, sort_order: order },
+    defaults: { tagline: '', logo_media_id: null, is_active: true, sort_order: 0 },
     check: (_tx, row) => assertAllowedUrl(row.homepage_url, row.domains, 'The homepage'),
     onDelete: { block: [['ott_releases', 'platform_id']] },
   },
@@ -112,6 +119,15 @@ const RESOURCES = {
     },
     onDelete: { cascade: [['ott_release_sources', 'release_id']] },
   },
+  'club-categories': {
+    collection: 'club_categories', permission: 'clubs', title: 'name', media: 'banner_media_id',
+    schema: {
+      key: z.string().regex(/^[a-z0-9_]{2,40}$/).optional(), name: text(60), name_te: opt(60), name_hi: opt(60), tagline: opt(120),
+      profession: z.enum(PROFESSIONS).nullish(), banner_media_id: optId, club_id: optId, is_active: bool, sort_order: order,
+    },
+    defaults: { name_te: '', name_hi: '', tagline: '', profession: null, banner_media_id: null, club_id: null, is_active: true, sort_order: 0 },
+    onDelete: { clear: [['fan_clubs', 'category_id']] },
+  },
   designations: {
     permission: 'settings', title: 'name',
     schema: { key: z.string().regex(/^[a-z0-9_]{2,40}$/).optional(), name: text(60), name_te: opt(60), name_hi: opt(60), subscribers_only: bool, is_active: bool, sort_order: order },
@@ -135,9 +151,12 @@ const RESOURCES = {
     check: (_tx, row) => assertAllowedUrl(row.url, YOUTUBE_DOMAINS, 'The YouTube link'),
   },
   'live-links': {
-    collection: 'live_links', permission: 'discovery', title: 'name',
-    schema: { kind: z.enum(['tv', 'ott', 'fm']), name: text(120), description: opt(300), url: httpsUrl, language: language.nullish(), is_active: bool, sort_order: order },
-    defaults: { description: '', language: null, is_active: true, sort_order: 0 },
+    collection: 'live_links', permission: 'discovery', title: 'name', media: 'logo_media_id',
+    schema: {
+      kind: z.enum(LIVE_KINDS), group: opt(80), name: text(120), description: opt(300), url: httpsUrl.nullish(), language: language.nullish(),
+      logo_media_id: optId, is_active: bool, sort_order: order,
+    },
+    defaults: { group: '', description: '', url: null, language: null, logo_media_id: null, is_active: true, sort_order: 0 },
   },
   'youtube-channels': {
     collection: 'youtube_channels', permission: 'discovery', title: 'name',
@@ -209,8 +228,11 @@ const RESOURCES = {
   },
   banners: {
     permission: 'settings', title: 'title', media: 'media_id',
-    schema: { title: text(120), title_te: opt(120), link_url: httpsUrl.nullish(), media_id: optId, starts_at: when.nullish(), ends_at: when.nullish(), is_active: bool, sort_order: order },
-    defaults: { title_te: '', link_url: null, media_id: null, starts_at: null, ends_at: null, is_active: false, sort_order: 0 },
+    schema: {
+      title: text(120), title_te: opt(120), placement: z.enum(['home', 'login', 'tickets']).optional(), link_url: httpsUrl.nullish(), media_id: optId,
+      starts_at: when.nullish(), ends_at: when.nullish(), is_active: bool, sort_order: order,
+    },
+    defaults: { title_te: '', placement: 'home', link_url: null, media_id: null, starts_at: null, ends_at: null, is_active: false, sort_order: 0 },
     convert: (body) => ({ ...body, ...(body.starts_at && { starts_at: new Date(body.starts_at) }), ...(body.ends_at && { ends_at: new Date(body.ends_at) }) }),
   },
   'language-strings': { collection: 'language_strings', permission: 'settings', title: 'key', schema: { language, key: z.string().regex(/^[\w.]{1,80}$/), value: text(1000) } },
@@ -314,6 +336,8 @@ const OPTIONS = {
   celebrities: () => db.find('celebrities', {}, { projection: { id: 1, name: 1 } }),
   genres: () => db.find('genres', {}, { projection: { id: 1, name: 1 } }),
   'ott-platforms': () => db.find('ott_platforms', {}, { projection: { id: 1, name: 1 } }),
+  'club-categories': () => db.find('club_categories', {}, { projection: { id: 1, name: 1 } }),
+  clubs: () => db.find('fan_clubs', { status: 'approved' }, { projection: { id: 1, name: 1 } }),
   'ticket-providers': () => db.find('ticket_providers', {}, { projection: { id: 1, name: 1 } }),
   'youtube-channels': () => db.find('youtube_channels', {}, { projection: { id: 1, name: 1 } }),
   'tv-channels': () => db.find('tv_channels', {}, { projection: { id: 1, name: 1 } }),

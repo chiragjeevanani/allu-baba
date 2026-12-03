@@ -46,7 +46,8 @@ function FanCard() {
 
 /** The banners from the admin panel slide by on their own, under the logo and the top buttons. */
 function Hero({ onMenu }) {
-  const { t, banners, ready, pick } = useApp()
+  const { t, banners: allBanners, ready, pick } = useApp()
+  const banners = allBanners.filter((b) => (b.placement ?? 'home') === 'home')
   const memberOnly = useMemberOnly()
   const navigate = useNavigate()
   const track = useRef(null)
@@ -194,7 +195,7 @@ export function PremiumCard() {
 }
 
 const MENU = [
-  ['bell', 'tabs.Alerts', '/alerts'], ['trophy', 'discover.FanOfTheDay', '/fan-of-the-day'], ['clapperboard', 'discover.Movies', '/movies'],
+  ['user', 'me.title', '/me'], ['bell', 'tabs.Alerts', '/alerts'], ['trophy', 'discover.FanOfTheDay', '/fan-of-the-day'], ['clapperboard', 'discover.Movies', '/movies'],
   ['star', 'discover.Celebrities', '/stars'], ['ticket', 'discover.Tickets', '/tickets'], ['tv', 'discover.Ott', '/ott'], ['newspaper', 'discover.News', '/news'],
   ['tv-minimal-play', 'discover.Watch', '/watch'], ['briefcase-business', 'discover.Jobs', '/jobs'], ['crown', 'membership.title', '/membership'],
   ['coins', 'points.title', '/points'], ['bookmark', 'post.saved', '/saved'], ['settings', 'settings.title', '/settings'], ['life-buoy', 'grievance.title', '/help'],

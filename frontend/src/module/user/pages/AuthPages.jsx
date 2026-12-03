@@ -1,16 +1,47 @@
-import { useState } from 'react'
+import { Alert } from '@app/lib/alert'
+import { useEffect, useRef, useState } from 'react'
 import { Navigate, useSearchParams } from 'react-router-dom'
 import { api, verifyOtp } from '../api/client'
+import { GoldCard, Logo } from '../components/brand'
 import { CodeField, LanguageChoice } from '../components/shared'
-import { Button, Field, Notice, Page, Row, Txt } from '../components/ui'
+import { Button, Icon, Notice, Press, Row, Txt } from '../components/ui'
 import { useApp } from '../context/appContext'
 import { useAction, useCountdown, useErrorText } from '../hooks'
 import { safeNext } from '../utils'
+
+// The login screen from the client's Excel sheet. Matches LoginScreen in mobile/src/screens/AuthScreens.js.
+
+/** Up to four pictures from the admin panel slide by at the top of the login screen. */
+function LoginBanners() {
+  const { banners } = useApp()
+  const slides = banners.filter((b) => b.placement === 'login' && b.image_url).slice(0, 4)
+  const [index, setIndex] = useState(0)
+  const track = useRef(null)
+  useEffect(() => {
+    if (slides.length < 2 || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return undefined
+    const timer = setTimeout(() => {
+      const next = (index + 1) % slides.length
+      track.current?.scrollTo({ left: next * track.current.clientWidth, behavior: 'smooth' })
+      setIndex(next)
+    }, 4000)
+    return () => clearTimeout(timer)
+  }, [index, slides.length])
+  if (!slides.length) return <div className="login-banner login-banner-empty"><Logo size={52} /></div>
+  return (
+    <div className="login-banner">
+      <div className="login-track" ref={track} onScroll={(e) => setIndex(Math.round(e.currentTarget.scrollLeft / e.currentTarget.clientWidth))}>
+        {slides.map((b) => <img key={b.id} src={b.image_url} alt={b.title} />)}
+      </div>
+      <span className="dots login-dots">{slides.map((b, i) => <span key={b.id} className={`dot${i === index ? ' dot-on' : ''}`} />)}</span>
+    </div>
+  )
+}
 
 export function LoginPage() {
   const { t, signedIn, status } = useApp()
   const [params] = useSearchParams()
   const errorText = useErrorText()
+  const phoneInput = useRef(null)
   const [phone, setPhone] = useState('')
   const [code, setCode] = useState('')
   const [challenge, setChallenge] = useState(null)
@@ -32,30 +63,55 @@ export function LoginPage() {
   // Once signed in, this returns them to the page they came from.
   if (status === 'signed_in') return <Navigate to={safeNext(params.get('next'))} replace />
   return (
-    <Page>
+    <div className="login">
+      <LoginBanners />
+      <div className="login-brand">
+        <h1 className="login-name">ALLU BABA</h1>
+        <span className="login-tag">FANS • CONNECT • CELEBRATE</span>
+        <Txt kind="small" className="centered">{t('login.welcome')}</Txt>
+      </div>
       <LanguageChoice />
-      <Txt kind="title" as="h1">{t('auth.title')}</Txt>
-      {!challenge ? (
-        <form className="form" onSubmit={(e) => { e.preventDefault(); sendAgain() }}>
-          <Txt color="muted">{t('auth.intro')}</Txt>
-          <Field label={t('auth.phone')} value={phone} onChange={setPhone} type="tel" autoComplete="tel" placeholder="98765 43210" maxLength={20} />
-          <Button type="submit" title={wait > 0 ? t('auth.resendIn', { n: wait }) : t('auth.send')} busy={send.isPending}
-            disabled={wait > 0 || phone.replace(/\D/g, '').length < 10} />
-        </form>
-      ) : (
-        <form className="form" onSubmit={(e) => { e.preventDefault(); verify.mutate() }}>
-          <Txt color="muted">{t('auth.sent', { phone })}</Txt>
-          <CodeField value={code} onChange={setCode} autoFocus />
-          <Button type="submit" title={t('auth.signIn')} busy={verify.isPending} disabled={code.length !== 6} />
-          <Row className="wrap">
-            <Button kind="secondary" title={wait > 0 ? t('auth.resendIn', { n: wait }) : t('auth.resend')} disabled={wait > 0} busy={send.isPending} onClick={sendAgain} />
-            <Button kind="secondary" title={t('auth.change')} onClick={() => { setChallenge(null); verify.reset() }} />
-          </Row>
-        </form>
-      )}
-      {error && <Notice bad>{errorText(error)}</Notice>}
-    </Page>
+      <GoldCard className="login-card">
+        <Txt kind="label" color="cream" as="h2">{t('login.title')}</Txt>
+        {!challenge ? (
+          <form className="login-form" onSubmit={(e) => { e.preventDefault(); sendAgain() }}>
+            <Txt kind="small" color="muted" as="label" htmlFor="login-phone">{t('login.phone')}</Txt>
+            <div className="login-phone">
+              <Txt kind="label" color="cream">IN +91</Txt>
+              <span className="login-prefix-line" />
+              <input id="login-phone" ref={phoneInput} value={phone} onChange={(e) => setPhone(e.target.value)} type="tel" autoComplete="tel" inputMode="tel"
+                placeholder={t('login.placeholder')} maxLength={14} />
+            </div>
+            <Button type="submit" title={wait > 0 ? t('auth.resendIn', { n: wait }) : t('login.continue')} busy={send.isPending}
+              disabled={wait > 0 || phone.replace(/\D/g, '').length < 10} />
+            <Txt kind="small" color="muted" className="centered">{t('login.otpNote')}</Txt>
+          </form>
+        ) : (
+          <form className="login-form" onSubmit={(e) => { e.preventDefault(); verify.mutate() }}>
+            <Txt kind="small" color="muted">{t('auth.sent', { phone })}</Txt>
+            <CodeField value={code} onChange={setCode} autoFocus />
+            <Button type="submit" title={t('auth.signIn')} busy={verify.isPending} disabled={code.length !== 6} />
+            <Row className="wrap">
+              <Button kind="secondary" title={wait > 0 ? t('auth.resendIn', { n: wait }) : t('auth.resend')} disabled={wait > 0} busy={send.isPending} onClick={sendAgain} />
+              <Button kind="secondary" title={t('auth.change')} onClick={() => { setChallenge(null); verify.reset() }} />
+            </Row>
+          </form>
+        )}
+        {error && <Notice bad>{errorText(error)}</Notice>}
+        <span className="login-line" />
+        <Row className="login-secure"><Icon name="shield-check" size={16} color="accent" /><Txt kind="small">{t('login.secure')}</Txt></Row>
+      </GoldCard>
+      <Txt kind="small" className="centered">
+        {t('login.new')}{' '}
+        <Press className="inline-link" onClick={() => { setChallenge(null); setTimeout(() => phoneInput.current?.focus(), 0); Alert.alert(t('login.create'), t('login.createHint')) }}>
+          <Txt kind="small" color="accent" as="span" className="bold">{t('login.create')}</Txt>
+        </Press>
+      </Txt>
+      <Txt kind="small" color="muted" className="centered">
+        <Press to="/legal/terms" className="inline-link"><Txt kind="small" color="muted" as="span">{t('legal.terms')}</Txt></Press>
+        {'  ·  '}
+        <Press to="/legal/privacy" className="inline-link"><Txt kind="small" color="muted" as="span">{t('legal.privacy')}</Txt></Press>
+      </Txt>
+    </div>
   )
 }
-
-

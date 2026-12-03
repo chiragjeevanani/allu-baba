@@ -5,8 +5,8 @@ import { api } from '../api/client'
 import { Script } from '../components/brand'
 import { Avatar, Button, Icon, IconButton, Notice, Press, Spinner, Toggle, Txt } from '../components/ui'
 import { useApp } from '../context/appContext'
-import { useAction, useErrorText, useGet, useGoBack } from '../hooks'
-import { handleOf, shrinkPhoto, socialUrl, withCurrent } from '../utils'
+import { useAction, useErrorText, useFormat, useGet, useGoBack } from '../hooks'
+import { handleOf, shrinkPhoto, socialUrl } from '../utils'
 
 // The registration form the client sent on 2 Dec 2026. Editing a profile uses the same form.
 // Matches mobile/src/screens/ProfileForm.js, so change both together.
@@ -137,9 +137,10 @@ export function ProfileForm({ mode }) {
   const navigate = useNavigate()
   const goBack = useGoBack()
   const errorText = useErrorText()
+  const { money } = useFormat()
   const designations = useGet('/designations').data?.items ?? []
   const directors = useGet('/celebrities?profession=director&limit=50').data?.items ?? []
-  const movies = useGet('/movies?limit=50').data?.items ?? []
+  const plans = useGet('/subscriptions/plans').data
   const genres = useGet('/genres').data?.items ?? []
   const categories = useGet('/jobs/categories').data?.items ?? []
   const named = (list, field = 'name') => list.map((item) => ({ id: item.id, name: pick(item, field) }))
@@ -182,7 +183,12 @@ export function ProfileForm({ mode }) {
     return api.post('/users/me/onboarding', { ...body, accept_terms: true, ...(code && { referral_code: code }) })
   }, {
     quiet: true, refresh: ['/profiles', '/posts'],
-    onSuccess: (updated) => { setUser(updated); if (!register) goBack() },
+    onSuccess: (updated) => {
+      setUser(updated)
+      if (!register) goBack()
+      // A paid plan chosen while signing up opens the membership plans.
+      else if (form.plan_id) navigate('/membership')
+    },
   })
   const leave = useAction(() => signOut())
   const complete = form.display_name.trim().length >= 2 && form.username.trim().length >= 3 && form.gender && form.fan_of_celebrity_id
@@ -273,17 +279,16 @@ export function ProfileForm({ mode }) {
         <FormRow icon="star" label={t('reg.directors')} className="form-row-chips">
           <ChipRow options={named(directors)} value={form.director_ids} onChange={set('director_ids')} />
         </FormRow>
-        <FormRow icon="clapperboard" label={t('reg.movies')} className="form-row-chips">
-          <ChipRow options={withCurrent(named(movies, 'title'), user.favourite_movies ?? [])} value={form.movie_ids} onChange={set('movie_ids')} />
-        </FormRow>
         <FormRow icon="drama" label={t('reg.genres')} className="form-row-chips">
           <ChipRow options={named(genres)} value={form.genre_ids} onChange={set('genre_ids')} />
         </FormRow>
         <FormRow icon="heart" label={t('reg.interests')}>
           <RowInput value={form.interests} onChange={set('interests')} placeholder={t('reg.interestsHint')} aria-label={t('reg.interests')} />
         </FormRow>
-        <FormRow icon="bell" label={t('reg.jobs')} onClick={() => setSheet('jobs')}>
-          <Chosen text={jobNames.length > 1 ? t('reg.chosen', { first: jobNames[0], n: jobNames.length - 1 }) : jobNames[0] ?? t('reg.choose')} />
+        <FormRow icon="bell" label={t('reg.jobs')} onClick={() => (subscribed ? setSheet('jobs') : Alert.alert(t('reg.planOnly'), t('reg.jobsLocked')))}>
+          {subscribed
+            ? <Chosen text={jobNames.length > 1 ? t('reg.chosen', { first: jobNames[0], n: jobNames.length - 1 }) : jobNames[0] ?? t('reg.choose')} />
+            : <span className="chosen"><Icon name="crown" size={16} color="accent" /><Txt kind="small" color="accent" className="flex">{t('reg.planOnly')}</Txt><Icon name="lock" size={16} color="muted" /></span>}
         </FormRow>
         {register ? (
           <FormRow icon="gift" label={t('reg.referral')}>
@@ -295,6 +300,25 @@ export function ProfileForm({ mode }) {
           </FormRow>
         )}
 
+        {register && plans?.enabled && plans.items.length > 0 && (
+          <div className="reg-plans">
+            <div className="reg-plan-title"><Icon name="crown" size={18} color="accent" /><Txt kind="label" color="cream">{t('reg.plan')}</Txt></div>
+            <div className="reg-plan-row" role="radiogroup" aria-label={t('reg.plan')}>
+              {[{ id: '', name: t('reg.planFree'), price: 0 }, ...plans.items].map((plan, i) => {
+                const on = (form.plan_id ?? '') === plan.id
+                return (
+                  <Press key={plan.id || 'free'} role="radio" aria-checked={on} onClick={() => set('plan_id')(plan.id)} className={`reg-plan${on ? ' reg-plan-on' : ''}`}>
+                    {i === 1 && <span className="reg-recommended">{t('reg.recommended')}</span>}
+                    <Txt kind="label" color={on ? 'accent' : 'cream'} lines={1}>{plan.id ? pick(plan, 'name') : plan.name}</Txt>
+                    <Txt className="reg-plan-price" color="cream">{plan.id ? t('reg.perMonth', { price: money(plan.price) }) : money(0)}</Txt>
+                    {!plan.id && <Txt className="reg-plan-note" color="muted">{t('reg.limited')}</Txt>}
+                  </Press>
+                )
+              })}
+            </div>
+            {form.plan_id ? <Txt kind="small" color="muted">{t('reg.planNext')}</Txt> : null}
+          </div>
+        )}
         {save.error && <Notice bad>{errorText(save.error)}</Notice>}
         <Button title={register ? t('reg.register') : t('common.save')} icon={register ? 'user-plus' : 'check'} busy={save.isPending}
           onClick={() => (complete ? save.mutate() : Alert.alert(t('reg.missing')))} className="form-submit" />

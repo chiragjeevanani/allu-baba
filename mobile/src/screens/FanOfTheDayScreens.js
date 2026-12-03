@@ -27,6 +27,7 @@ import {
 } from '../hooks';
 import { Alert } from '../lib/alert';
 import { api, uniqueKey } from '../lib/api';
+import { openLink } from '../lib/links';
 import { colors } from '../theme';
 
 /** inPage: the page already has side padding, so the banner needs none of its own. */
@@ -64,6 +65,17 @@ export function FanOfTheDayBanner({ inPage }) {
       {fan.message || fan.city ? (
         <Txt color={colors.onRed} numberOfLines={2} style={s.quote}>
           {fan.message || fan.city}
+        </Txt>
+      ) : null}
+      {fan.instagram_url ? (
+        <Txt
+          kind="label"
+          color={colors.onRed}
+          accessibilityRole="link"
+          onPress={() => openLink(fan.instagram_url, t('error.link'))}
+          style={s.quote}
+        >
+          📷 {t('fotd.instagram')}
         </Txt>
       ) : null}
     </Ticket>

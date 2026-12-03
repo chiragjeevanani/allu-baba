@@ -81,12 +81,16 @@ export function MembershipPage() {
       {current && <Notice>{t('membership.current', { plan: pick(current, 'name'), date: date(current.expires_at) })}</Notice>}
       {plans.data && !plans.data.enabled && <Notice>{t('membership.closed')}</Notice>}
       <div className="plans">
-        {plans.data?.items.map((plan) => {
+        {plans.data?.fotd_discount_percent > 0 && <Notice>{t('membership.fotdDiscount', { n: plans.data.fotd_discount_percent })}</Notice>}
+      {plans.data?.items.map((plan) => {
           const benefits = language === 'te' && plan.benefits_te.length ? plan.benefits_te : plan.benefits
           return (
             <div key={plan.id} className="panel">
               <Txt kind="heading" as="h2">{pick(plan, 'name')}</Txt>
-              <Txt>{t('membership.price', { price: money(plan.price), days: plan.validity_days })}</Txt>
+              <Txt>
+                {plan.your_price < plan.price && <s className="muted">{money(plan.price)}</s>}{plan.your_price < plan.price ? ' ' : ''}
+                {t('membership.price', { price: money(plan.your_price ?? plan.price), days: plan.validity_days })}
+              </Txt>
               {benefits.map((benefit) => <Row key={benefit} className="top"><Icon name="check" size={20} color="good" /><Txt className="flex">{benefit}</Txt></Row>)}
               {plan.terms ? <Txt kind="small" color="muted">{plan.terms}</Txt> : null}
               {plans.data.enabled && (!current || current.key === plan.key) && (

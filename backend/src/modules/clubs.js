@@ -5,6 +5,7 @@ import { notify } from '../lib/notify.js'
 import { VISIBLE_ACCOUNT } from '../lib/people.js'
 import { api } from '../lib/route.js'
 import { currentSubscription } from './payments.js'
+import { listPosts } from './social.js'
 import { audit, badRequest, byId, conflict, forbidden, id, idParams, like, notFound, pageQuery, paginate, paginatePipeline, reasonBody, setting, text, where } from '../lib/util.js'
 
 const r = api('fan-clubs')
@@ -81,10 +82,12 @@ const byMembers = (match) => [
 
 r.get('/fan-clubs', {
   summary: 'Browse clubs, or only the ones you belong to', paginated: true,
-  query: pageQuery.extend({ q: text(80, 0).optional(), category: z.enum(['celebrity', 'film', 'topic']).optional(), mine: z.enum(['true', 'false']).optional() }),
+  query: pageQuery.extend({
+    q: text(80, 0).optional(), category: z.enum(['celebrity', 'film', 'topic']).optional(), category_id: id.optional(), mine: z.enum(['true', 'false']).optional(),
+  }),
 }, async ({ user, query }) => {
   const q = like(query.q)
-  const match = { $and: [where({ category: query.category }), q ? { $or: [{ name: q }, { description: q }] } : {}] }
+  const match = { $and: [where({ category: query.category, category_id: query.category_id }), q ? { $or: [{ name: q }, { description: q }] } : {}] }
   if (query.mine === 'true') {
     const joined = user ? await db.distinct('fan_club_members', 'club_id', { user_id: user.id, status: { $in: ['active', 'pending'] } }) : []
     match.$and.push({ $or: [{ status: { $ne: 'suspended' }, created_by: user?.id ?? null }, { status: 'approved', id: { $in: joined } }] })
@@ -94,15 +97,75 @@ r.get('/fan-clubs', {
   return paginatePipeline('fan_clubs', byMembers(match), query, { map: (rows) => shapeClubs(rows, user?.id) })
 })
 
+// ── Club categories: Hero, Heroine, Director and so on. Each has its own club, and the clubs of that kind of star. ──
+const ONLINE = 5 * 60_000
+
+/** Members, posts and members active in the last 5 minutes, across a category's clubs. */
+async function categoryStats(clubIds) {
+  const members = await db.distinct('fan_club_members', 'user_id', { club_id: { $in: clubIds }, status: 'active' })
+  const [posts, online] = await Promise.all([
+    db.count('posts', { club_id: { $in: clubIds }, status: 'published' }),
+    db.count('users', { id: { $in: members }, last_seen_at: { $gt: new Date(Date.now() - ONLINE) } }),
+  ])
+  return { member_count: members.length, post_count: posts, online_count: online }
+}
+const shapeCategory = (c) => ({
+  id: c.id, key: c.key ?? null, name: c.name, name_te: c.name_te ?? '', name_hi: c.name_hi ?? '', tagline: c.tagline ?? '',
+  profession: c.profession ?? null, club_id: c.club_id ?? null, banner_url: publicMediaUrl(c.banner_media_id),
+})
+
+r.get('/club-categories', { summary: 'Club categories, such as Hero or Movie Lovers, with member counts' }, async () => {
+  const categories = await db.find('club_categories', { is_active: true }, { sort: { sort_order: 1, name: 1 } })
+  const clubs = await db.find('fan_clubs', { category_id: { $in: categories.map((c) => c.id) }, status: 'approved' }, { projection: { id: 1, category_id: 1 } })
+  const counts = await db.aggregate('fan_club_members', [
+    { $match: { club_id: { $in: clubs.map((c) => c.id) }, status: 'active' } },
+    { $group: { _id: '$club_id', users: { $addToSet: '$user_id' } } },
+  ])
+  const usersOf = new Map(counts.map((x) => [x._id, x.users]))
+  return {
+    items: categories.map((c) => {
+      const members = new Set(clubs.filter((club) => club.category_id === c.id).flatMap((club) => usersOf.get(club.id) ?? []))
+      return { ...shapeCategory(c), member_count: members.size }
+    }),
+  }
+})
+
+r.get('/club-categories/:id', {
+  summary: "A category page: stats, its own club, the top stars' official clubs and the most popular member clubs", params: idParams,
+}, async ({ user, params }) => {
+  const category = await db.one('club_categories', { id: params.id, is_active: true })
+  if (!category) throw notFound('Club category')
+  const clubs = await db.find('fan_clubs', { category_id: category.id, status: 'approved' })
+  const [stats, [own], ranked] = await Promise.all([
+    categoryStats(clubs.map((c) => c.id)),
+    category.club_id ? shapeClubs(await db.find('fan_clubs', { id: category.club_id, status: 'approved' }), user?.id) : [[]],
+    db.aggregate('fan_clubs', byMembers({ id: { $in: clubs.map((c) => c.id).filter((c) => c !== category.club_id) } })),
+  ])
+  const shaped = await shapeClubs(ranked, user?.id)
+  const stars = await byId('celebrities', shaped.map((c) => c.celebrity_id))
+  const top = shaped.filter((c) => c.is_official && c.celebrity_id).map((c) => ({ ...c, star: { id: c.celebrity_id, name: stars.get(c.celebrity_id)?.name, name_te: stars.get(c.celebrity_id)?.name_te ?? '' } }))
+  return { ...shapeCategory(category), ...stats, club: own ?? null, top, groups: shaped.filter((c) => !c.is_official) }
+})
+
+r.get('/club-categories/:id/posts', { summary: "Recent posts in a category's clubs that you can see", params: idParams, query: pageQuery, paginated: true }, async ({ user, params, query }) => {
+  const clubIds = await db.distinct('fan_clubs', 'id', { category_id: params.id, status: 'approved' })
+  return listPosts(user, query, { club_id: { $in: clubIds } })
+})
+
 r.get('/fan-clubs/:id', { summary: 'View a club. Posts in private clubs are only shown to members.', params: idParams }, ({ user, params }) => getClub(user, params.id))
 
 r.post('/fan-clubs', {
   summary: 'Request a new club. A Super Admin must approve it.', auth: 'contributor', limit: 'strict', status: 201,
   body: z.object({
     name: text(80, 3), description: text(1000, 10), rules: text(2000, 0).default(''), category: z.enum(['celebrity', 'film', 'topic']),
-    celebrity_id: id.optional(), movie_id: id.optional(), visibility: z.enum(['public', 'private']).default('public'), cover_media_id: id.optional(),
+    category_id: id.optional(), celebrity_id: id.optional(), movie_id: id.optional(), visibility: z.enum(['public', 'private']).default('public'),
+    cover_media_id: id.optional(),
   }),
 }, async ({ user, body }) => {
+  if (await setting('club_creation_requires_subscription') && !(await currentSubscription(user.id))) {
+    throw forbidden('Become a member to create a fan club.', 'SUBSCRIPTION_REQUIRED')
+  }
+  if (body.category_id && !(await db.exists('club_categories', { id: body.category_id, is_active: true }))) throw notFound('Club category')
   let club
   try {
     club = await transaction(async (tx) => {
@@ -111,7 +174,7 @@ r.post('/fan-clubs', {
       await attachMedia(tx, user.id, body.cover_media_id, 'club_cover')
       return tx.insert('fan_clubs', {
         name: body.name, name_key: body.name.toLowerCase(), description: body.description, rules: body.rules, category: body.category,
-        celebrity_id: body.celebrity_id ?? null, movie_id: body.movie_id ?? null, visibility: body.visibility, cover_media_id: body.cover_media_id ?? null,
+        category_id: body.category_id ?? null, celebrity_id: body.celebrity_id ?? null, movie_id: body.movie_id ?? null, visibility: body.visibility, cover_media_id: body.cover_media_id ?? null,
         status: 'pending', is_official: false, review_reason: null, reviewed_by: null, reviewed_at: null, created_by: user.id,
       })
     })

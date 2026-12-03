@@ -26,11 +26,11 @@ import {
   Txt,
 } from '../components/ui';
 import { useApp } from '../context/AppContext';
-import { useAction, useErrorText, useGet } from '../hooks';
+import { useAction, useErrorText, useFormat, useGet } from '../hooks';
 import { Alert } from '../lib/alert';
 import { api } from '../lib/api';
+import { setNextScreen } from '../lib/nextScreen';
 import { colors, glow } from '../theme';
-import { withCurrent } from './AuthScreens';
 
 // The registration form the client sent on 2 Dec 2026. Editing a profile uses the same form.
 // Matches module/user/pages/ProfileForm.jsx on the website, so change both together.
@@ -271,10 +271,11 @@ export function ProfileForm({ mode }) {
   const { t, user, language, setLanguage, languages, setUser, signOut, pick } = useApp();
   const navigation = useNavigation();
   const errorText = useErrorText();
+  const { money } = useFormat();
   const insets = useSafeAreaInsets();
   const designations = useGet('/designations').data?.items ?? [];
   const directors = useGet('/celebrities?profession=director&limit=50').data?.items ?? [];
-  const movies = useGet('/movies?limit=50').data?.items ?? [];
+  const plans = useGet('/subscriptions/plans').data;
   const genres = useGet('/genres').data?.items ?? [];
   const categories = useGet('/jobs/categories').data?.items ?? [];
   const named = (list, field = 'name') => list.map(item => ({ id: item.id, name: pick(item, field) }));
@@ -354,6 +355,8 @@ export function ProfileForm({ mode }) {
       quiet: true,
       refresh: ['/profiles', '/posts'],
       onSuccess: updated => {
+        // A paid plan chosen while signing up opens the membership plans once the app is ready.
+        if (register && form.plan_id) setNextScreen('Membership');
         setUser(updated);
         if (!register) navigation.goBack();
       },
@@ -525,23 +528,34 @@ export function ProfileForm({ mode }) {
         <FormRow icon="star" label={t('reg.directors')} style={s.chipRow}>
           <ChipRow options={named(directors)} value={form.director_ids} onChange={set('director_ids')} />
         </FormRow>
-        <FormRow icon="clapperboard" label={t('reg.movies')} style={s.chipRow}>
-          <ChipRow options={withCurrent(named(movies, 'title'), user.favourite_movies ?? [])} value={form.movie_ids} onChange={set('movie_ids')} />
-        </FormRow>
         <FormRow icon="drama" label={t('reg.genres')} style={s.chipRow}>
           <ChipRow options={named(genres)} value={form.genre_ids} onChange={set('genre_ids')} />
         </FormRow>
         <FormRow icon="heart" label={t('reg.interests')}>
           <RowInput value={form.interests} onChangeText={set('interests')} placeholder={t('reg.interestsHint')} accessibilityLabel={t('reg.interests')} />
         </FormRow>
-        <FormRow icon="bell" label={t('reg.jobs')} onPress={() => setSheet('jobs')}>
-          <Chosen
-            text={
-              jobNames.length > 1
-                ? t('reg.chosen', { first: jobNames[0], n: jobNames.length - 1 })
-                : jobNames[0] ?? t('reg.choose')
-            }
-          />
+        <FormRow
+          icon="bell"
+          label={t('reg.jobs')}
+          onPress={() => (subscribed ? setSheet('jobs') : Alert.alert(t('reg.planOnly'), t('reg.jobsLocked')))}
+        >
+          {subscribed ? (
+            <Chosen
+              text={
+                jobNames.length > 1
+                  ? t('reg.chosen', { first: jobNames[0], n: jobNames.length - 1 })
+                  : jobNames[0] ?? t('reg.choose')
+              }
+            />
+          ) : (
+            <View style={s.chosen}>
+              <Icon name="crown" size={16} color={colors.accent} />
+              <Txt kind="small" color={colors.accent} style={s.flex}>
+                {t('reg.planOnly')}
+              </Txt>
+              <Icon name="lock" size={16} color={colors.muted} />
+            </View>
+          )}
         </FormRow>
         {register ? (
           <FormRow icon="gift" label={t('reg.referral')}>
@@ -560,6 +574,55 @@ export function ProfileForm({ mode }) {
           </FormRow>
         )}
 
+        {register && plans?.enabled && plans.items.length > 0 && (
+          <View style={s.plans}>
+            <View style={s.planTitle}>
+              <Icon name="crown" size={18} color={colors.accent} />
+              <Txt kind="label" color={colors.cream}>
+                {t('reg.plan')}
+              </Txt>
+            </View>
+            <View style={s.planRow}>
+              {[{ id: '', name: t('reg.planFree'), price: 0 }, ...plans.items].map((plan, i) => {
+                const on = (form.plan_id ?? '') === plan.id;
+                return (
+                  <Pressy
+                    key={plan.id || 'free'}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: on }}
+                    onPress={() => set('plan_id')(plan.id)}
+                    scaleTo={0.95}
+                    style={[s.plan, on && s.planOn]}
+                  >
+                    {i === 1 && (
+                      <View style={s.recommended}>
+                        <Txt style={s.recommendedText} color={colors.onAccent}>
+                          {t('reg.recommended')}
+                        </Txt>
+                      </View>
+                    )}
+                    <Txt kind="label" color={on ? colors.accent : colors.cream} numberOfLines={1}>
+                      {plan.id ? pick(plan, 'name') : plan.name}
+                    </Txt>
+                    <Txt style={s.planPrice} color={colors.cream}>
+                      {plan.id ? t('reg.perMonth', { price: money(plan.price) }) : money(0)}
+                    </Txt>
+                    {!plan.id && (
+                      <Txt style={s.planNote} color={colors.muted}>
+                        {t('reg.limited')}
+                      </Txt>
+                    )}
+                  </Pressy>
+                );
+              })}
+            </View>
+            {form.plan_id ? (
+              <Txt kind="small" color={colors.muted}>
+                {t('reg.planNext')}
+              </Txt>
+            ) : null}
+          </View>
+        )}
         {save.error && <Notice bad>{errorText(save.error)}</Notice>}
         <Button
           title={register ? t('reg.register') : t('common.save')}
@@ -746,6 +809,27 @@ const s = StyleSheet.create({
     backgroundColor: colors.raised,
   },
   chipOn: { borderColor: colors.accentLight, backgroundColor: colors.accent },
+  plans: { gap: 8, marginTop: 6 },
+  planTitle: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  planRow: { flexDirection: 'row', gap: 8 },
+  plan: {
+    flex: 1,
+    minHeight: 84,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+    padding: 8,
+    paddingTop: 14,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  planOn: { borderWidth: 2, borderColor: colors.accent, boxShadow: glow.soft },
+  planPrice: { fontSize: 16, lineHeight: 21, fontWeight: '800' },
+  planNote: { fontSize: 11, lineHeight: 14 },
+  recommended: { position: 'absolute', top: -9, paddingHorizontal: 8, borderRadius: 8, backgroundColor: colors.accent },
+  recommendedText: { fontSize: 10, lineHeight: 16, fontWeight: '800' },
   chipText: { fontSize: 12, lineHeight: 16, fontWeight: '600' },
   submit: { marginTop: 10, minHeight: 56, borderRadius: 16 },
   agree: { textAlign: 'center' },

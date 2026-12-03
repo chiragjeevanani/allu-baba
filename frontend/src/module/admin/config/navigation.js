@@ -21,6 +21,7 @@ export const SECTIONS = [
   { title: 'Fan clubs', icon: UsersRound, items: [
     { path: 'clubs', label: 'Clubs', permission: 'clubs' },
     { path: 'club-admin-requests', label: 'Admin requests', permission: 'clubs' },
+    { path: 'club-categories', label: 'Categories', permission: 'clubs', resource: true },
   ] },
   { title: 'Fan of the Day', icon: Trophy, items: [
     { path: 'fotd-bookings', label: 'Bookings', permission: 'payments' },

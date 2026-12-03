@@ -5,7 +5,7 @@ import { api } from '../api/client'
 import PagedList from '../components/PagedList'
 import PostCard from '../components/PostCard'
 import { LinkButton } from '../components/shared'
-import { Art, Button, Choices, Field, Icon, MenuItem, Notice, Page, Poster, Press, Row, Section, Status, Ticket, Txt } from '../components/ui'
+import { Avatar, Art, Button, Choices, Field, Icon, MenuItem, Notice, Page, Poster, Press, Row, Section, Status, Ticket, Txt } from '../components/ui'
 import { useApp } from '../context/appContext'
 import { useAction, useDelayed, useFormat, useGet, useLanguages, useMemberOnly, usePaged } from '../hooks'
 
@@ -296,6 +296,27 @@ function OttRow({ release }) {
   )
 }
 
+/** The OTT platforms the client listed, each opening its own app or site. */
+function OttPlatforms({ platforms }) {
+  const { t } = useApp()
+  return (
+    <div className="ott-grid">
+      <Txt kind="heading" as="h2">{t('ott.platforms')}</Txt>
+      <div className="ott-cells">
+        {platforms.map((p) => (
+          <Press key={p.id} href={p.homepage_url} className="ott-card">
+            <Avatar person={{ display_name: p.name, avatar_url: p.logo_url }} size={44} />
+            <span className="flex">
+              <Txt kind="label" color="cream" lines={1}>{p.name}</Txt>
+              {p.tagline ? <Txt className="ott-tagline" color="muted" lines={1}>{p.tagline}</Txt> : null}
+            </span>
+          </Press>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 export function OttPage() {
   const { t } = useApp()
   const languages = useLanguages()
@@ -310,6 +331,9 @@ export function OttPage() {
     <PagedList grid result={usePaged('/ott-releases', { q: useDelayed(text.trim()), ...f })} empty={t('ott.empty')} renderItem={(release) => <OttRow release={release} />}
       header={
         <SearchHeader text={text} setText={setText} placeholder={t('ott.search')}>
+          <OttPlatforms platforms={platforms} />
+          <Choices scroll options={[{ id: '', name: t('ott.allLanguages') }, { id: 'te', name: t('ott.telugu') }, { id: 'hi', name: t('ott.hindi') }]}
+            value={f.language} onChange={set('language')} />
           <Choices scroll optional options={platforms} value={f.platform_id} onChange={set('platform_id')} />
           <div className="search-box">
             <Button kind="secondary" title={active ? t('ott.filtersOn', { n: active }) : t('ott.filters')} aria-expanded={showFilters} onClick={() => setShowFilters(!showFilters)} />
