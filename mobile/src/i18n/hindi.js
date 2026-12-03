@@ -676,6 +676,7 @@ export const hindi = {
   'clubs.subtitle': 'अपने पसंदीदा फ़ैन क्लब से जुड़ें',
   'clubs.search': 'क्लब खोजें...',
   'clubs.categoryClub': '{name} फ़ैन्स क्लब',
+  'clubs.member': '{n} मेंबर',
   'clubs.members': '{n} मेंबर',
   'clubs.membersLabel': 'मेंबर',
   'clubs.posts': 'पोस्ट',

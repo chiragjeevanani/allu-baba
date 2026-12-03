@@ -1,6 +1,22 @@
 // Black and gold, as in the designs the client sent on 2 Dec 2026: a dark theatre with gold for actions,
 // gold glows around cards, and poster red for alerts and celebrations.
 // The website uses these same values (module/user/index.jsx turns them into CSS variables).
+/** Gradients, drawn by React Native itself. The website uses the same ones in user.css. */
+const shine = 'radial-gradient(circle at 85% 10%, rgba(255, 255, 255, 0.28), transparent 70%)';
+const tile = (from, to) => `${shine}, linear-gradient(135deg, ${from}, ${to})`;
+export const gradients = {
+  gold: 'linear-gradient(160deg, #FFE08A 0%, #F6B93B 45%, #D48A12 100%)',
+  banner: 'linear-gradient(135deg, #4A1A80, #140A22)',
+  tv: tile('#8B3DFF', '#3B1A9E'),
+  radio: tile('#2E6BFF', '#0D2C8F'),
+  news: tile('#F2353D', '#8A0B14'),
+  movienews: tile('#3DBE4B', '#105F1C'),
+  videos: tile('#FFA22E', '#B6530A'),
+  movies: tile('#B23BE6', '#5A127F'),
+  ott: tile('#1E9FD6', '#0B4F7D'),
+  jobs: tile('#18B5A5', '#0A5E56'),
+};
+
 export const colors = {
   page: '#0B0805', // theatre black
   surface: '#16110B', // raised areas and cards

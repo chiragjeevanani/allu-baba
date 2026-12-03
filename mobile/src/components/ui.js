@@ -17,7 +17,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp } from '../context/AppContext';
 import { useErrorText } from '../hooks';
-import { colors, displayKinds, fonts, glow, posterColor, type } from '../theme';
+import { colors, displayKinds, fonts, glow, posterColor, type, gradients } from '../theme';
 import { FadeIn, Pressy, reduceMotion, useDrift } from './motion';
 
 // Matches module/user/components/ui.jsx on the website piece by piece, so change both together.
@@ -67,18 +67,8 @@ export function Txt({ kind = 'body', color, style, children, ...props }) {
   );
 }
 
-const GOLD = require('../assets/images/gold.png');
-
 /** The gold gradient behind buttons, chips and the chosen tab. Place it first inside a box with overflow hidden. */
-export const GoldFill = () => (
-  <Image
-    source={GOLD}
-    resizeMode="stretch"
-    style={s.goldFill}
-    accessible={false}
-    importantForAccessibility="no"
-  />
-);
+export const GoldFill = () => <View pointerEvents="none" importantForAccessibility="no" style={s.goldFill} />;
 
 export const Row = ({ style, ...props }) => (
   <View {...props} style={[s.row, style]} />
@@ -764,13 +754,7 @@ const s = StyleSheet.create({
     backgroundColor: colors.accent,
     boxShadow: glow.soft,
   },
-  goldFill: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    width: '100%',
-    height: '100%',
-  },
+  goldFill: { ...StyleSheet.absoluteFillObject, backgroundImage: gradients.gold },
   goldButton: { overflow: 'hidden', borderWidth: 0, boxShadow: glow.soft },
   field: { gap: 6 },
   input: {

@@ -1,55 +1,43 @@
 import { useNavigation, useRoute } from '@react-navigation/native';
 import React, { useState } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GoldCard, Logo, Pill, Script } from '../components/brand';
 import { FadeIn, Pressy } from '../components/motion';
 import PagedList from '../components/PagedList';
 import PostCard, { compact } from '../components/PostCard';
 import { Art, Avatar, Button, Empty, Icon, Loading, MenuItem, Page, Problem, TextTabs, Txt } from '../components/ui';
 import { useApp } from '../context/AppContext';
-import { useAction, useGet, useMemberOnly, usePaged } from '../hooks';
+import { useAction, useGet, useMemberOnly, usePaged, usePlanOnly } from '../hooks';
 import { api } from '../lib/api';
 import { openLink } from '../lib/links';
-import { colors, glow } from '../theme';
+import { colors, glow, gradients } from '../theme';
 import { useDelayed } from './FeedScreens';
 import { NewsScreen } from './CinemaScreens';
 
 // Discover, Book Tickets and Clubs from the client's Excel sheet (3 Dec 2026).
 // Matches module/user/pages/ExplorePages.jsx on the website, so change both together.
 
-const TILES = {
-  tv: require('../assets/images/tile-tv.png'),
-  radio: require('../assets/images/tile-radio.png'),
-  news: require('../assets/images/tile-news.png'),
-  movienews: require('../assets/images/tile-movienews.png'),
-  videos: require('../assets/images/tile-videos.png'),
-  movies: require('../assets/images/tile-movies.png'),
-  ott: require('../assets/images/tile-ott.png'),
-  jobs: require('../assets/images/tile-jobs.png'),
-  banner: require('../assets/images/tile-banner.png'),
-};
-
-/** A picture stretched behind the content, such as a banner or a gradient. */
-function Backdrop({ source, style, children }) {
+/** A banner picture from the admin panel behind the content, or the purple gradient when there is none. */
+function Backdrop({ uri, style, children }) {
   return (
-    <View style={[style, s.clip]}>
-      <Image source={source} style={s.fill} resizeMode="cover" />
+    <View style={[style, s.clip, s.banner]}>
+      {uri ? <Image source={{ uri }} style={s.fill} resizeMode="cover" /> : null}
       {children}
     </View>
   );
 }
 
 /** A coloured tile on Discover. */
-function Tile({ image, icon, title, hint, live, onPress, index }) {
+function Tile({ gradient, icon, title, hint, live, onPress, index }) {
   const { t } = useApp();
   return (
     <FadeIn index={index} style={s.tileCell}>
-      <Pressy accessibilityRole="button" accessibilityLabel={title} onPress={onPress} scaleTo={0.96} style={s.tile}>
-        <Image source={image} style={s.fill} resizeMode="stretch" />
+      <Pressy accessibilityRole="button" accessibilityLabel={title} onPress={onPress} scaleTo={0.96} style={[s.tile, { backgroundImage: gradient }]}>
         <View style={s.tileIcon}>
           <Icon name={icon} size={34} color="#fff" />
         </View>
-        <View style={s.flex}>
+        <View style={[s.flex, s.tileText]}>
           {live && (
             <View style={s.live}>
               <Txt style={s.liveText} color="#fff">
@@ -88,7 +76,7 @@ export function DiscoverScreen() {
   ];
   return (
     <Page style={s.noPadding}>
-      <Backdrop source={TILES.banner} style={s.hero}>
+      <Backdrop style={s.hero}>
         <View style={s.heroLogo}>
           <Logo size={26} />
         </View>
@@ -109,7 +97,7 @@ export function DiscoverScreen() {
           <Tile
             key={key}
             index={i}
-            image={TILES[image]}
+            gradient={gradients[image]}
             icon={icon}
             live={live}
             title={t(`discover.${key}`)}
@@ -255,7 +243,7 @@ export function BookTicketsScreen() {
   const allCities = [...new Set([...(user?.city ? [user.city] : []), ...cities])];
   return (
     <Page style={s.noPadding}>
-      <Backdrop source={banner?.image_url ? { uri: banner.image_url } : TILES.banner} style={s.ticketHero}>
+      <Backdrop uri={banner?.image_url} style={s.ticketHero}>
         <View style={s.ticketHeroText}>
           <Txt style={s.ticketTitle} color={colors.cream}>
             {t('tickets.title')}
@@ -354,9 +342,11 @@ export function ClubCategoriesScreen() {
   const [text, setText] = useState('');
   const q = useDelayed(text.trim());
   const categories = useGet('/club-categories');
+  const insets = useSafeAreaInsets();
+  const planOnly = usePlanOnly('club_creation_requires_subscription');
   const found = usePaged('/fan-clubs', { q }, { enabled: q.length >= 2 });
   const header = (
-    <View style={s.clubsHeader}>
+    <View style={[s.clubsHeader, { paddingTop: insets.top + 12 }]}>
       <View style={s.clubsBrand}>
         <Logo size={30} tagline="Fans • Connect • Celebrate" />
         <View style={s.flex}>
@@ -383,7 +373,7 @@ export function ClubCategoriesScreen() {
       </View>
       <View style={s.clubActions}>
         <Pill icon="users-round" title={t('club.mine')} onPress={() => memberOnly(() => navigation.navigate('MyClubs'))} />
-        <Pill icon="plus" title={t('club.create')} onPress={() => memberOnly(() => navigation.navigate('CreateClub'))} />
+        <Pill icon="plus" title={t('club.create')} onPress={() => planOnly(() => navigation.navigate('CreateClub'))} />
       </View>
     </View>
   );
@@ -401,7 +391,7 @@ export function ClubCategoriesScreen() {
                 {item.name}
               </Txt>
               <Txt kind="small" color={colors.muted}>
-                {t('clubs.members', { n: compact(item.member_count) })}
+                {t(item.member_count === 1 ? 'clubs.member' : 'clubs.members', { n: compact(item.member_count) })}
               </Txt>
             </View>
             <Icon name="chevron-right" size={18} color={colors.muted} />
@@ -423,7 +413,7 @@ export function ClubCategoriesScreen() {
                   {t('clubs.categoryClub', { name: pick(c, 'name') })}
                 </Txt>
                 <Txt style={s.categoryMembers} color={colors.muted}>
-                  {t('clubs.members', { n: compact(c.member_count) })}
+                  {t(c.member_count === 1 ? 'clubs.member' : 'clubs.members', { n: compact(c.member_count) })}
                 </Txt>
               </View>
               <Icon name="chevron-right" size={16} color={colors.cream} />
@@ -453,7 +443,7 @@ export function ClubCategoryScreen() {
   const joined = ready && c.club?.membership?.status === 'active';
   const header = (
     <View>
-      <Backdrop source={c.banner_url ? { uri: c.banner_url } : TILES.banner} style={s.catHero}>
+      <Backdrop uri={c.banner_url} style={s.catHero}>
         <View style={s.catHeroText}>
           <Script size={30}>{t('clubs.categoryClub', { name: pick(c, 'name') })}</Script>
           {c.tagline ? (
@@ -511,7 +501,7 @@ export function ClubCategoryScreen() {
                   {pick(club.star, 'name')}
                 </Txt>
                 <Txt style={s.starMembers} color={colors.muted}>
-                  {t('clubs.members', { n: compact(club.member_count) })}
+                  {t(club.member_count === 1 ? 'clubs.member' : 'clubs.members', { n: compact(club.member_count) })}
                 </Txt>
               </Pressy>
             </FadeIn>
@@ -527,7 +517,7 @@ export function ClubCategoryScreen() {
                   {club.name}
                 </Txt>
                 <Txt kind="small" color={colors.muted}>
-                  {t('clubs.members', { n: compact(club.member_count) })}
+                  {t(club.member_count === 1 ? 'clubs.member' : 'clubs.members', { n: compact(club.member_count) })}
                 </Txt>
               </View>
               <Icon name="chevron-right" size={18} color={colors.muted} />
@@ -547,7 +537,8 @@ const s = StyleSheet.create({
   noPadding: { padding: 0, gap: 0 },
   hero: { height: 190, marginBottom: 12, justifyContent: 'center' },
   clip: { overflow: 'hidden' },
-  fill: { position: 'absolute', top: 0, left: 0, width: '100%', height: '100%' },
+  fill: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
+  banner: { backgroundImage: gradients.banner },
   heroLogo: { position: 'absolute', top: 10, left: 14 },
   heroText: { alignItems: 'flex-end', paddingRight: 16, paddingTop: 30, gap: 2 },
   heroTitle: { fontSize: 26, lineHeight: 32, fontWeight: '800', textAlign: 'right' },
@@ -576,6 +567,7 @@ const s = StyleSheet.create({
   },
   tileTitle: { fontSize: 16, lineHeight: 20, fontWeight: '800' },
   tileHint: { fontSize: 11, lineHeight: 15 },
+  tileText: { paddingRight: 18 },
   tileArrow: {
     position: 'absolute',
     right: 8,

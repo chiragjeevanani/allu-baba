@@ -34,6 +34,8 @@ export function Logo({ size = 40, tagline }) {
 export const Script = ({ children, size = 20, style }) => (
   <Text style={[s.script, { fontSize: size, lineHeight: size * 1.3 }, style]}>
     {children}
+    {/* Android cuts the slanted last letter at the end of the text, so a space keeps room for it. */}
+    {typeof children === 'string' ? ' ' : null}
   </Text>
 );
 

@@ -18,7 +18,7 @@ import { useApp } from '../context/AppContext';
 import { useAction, useErrorText, useGet } from '../hooks';
 import { Alert } from '../lib/alert';
 import { api, verifyOtp } from '../lib/api';
-import { colors, glow } from '../theme';
+import { colors, glow, gradients } from '../theme';
 
 /** Counts down to zero, for the wait before another code can be sent. */
 export function useCountdown() {
@@ -60,7 +60,6 @@ export function LanguageChoice({ label }) {
   );
 }
 
-const BANNER = require('../assets/images/tile-banner.png');
 
 /** Up to four pictures from the admin panel slide by at the top of the login screen. */
 function LoginBanners() {
@@ -81,8 +80,7 @@ function LoginBanners() {
   }, [index, slides.length, width]);
   if (!slides.length) {
     return (
-      <View style={[s.bannerBox, { height }]}>
-        <Image source={BANNER} style={s.bannerFill} resizeMode="cover" />
+      <View style={[s.bannerBox, s.bannerEmpty, { height }]}>
         <View style={s.bannerLogo}>
           <Logo size={52} />
         </View>
@@ -363,7 +361,7 @@ export function SocialFields({ form, set }) {
 const s = StyleSheet.create({
   loginPage: { paddingHorizontal: 12, gap: 14 },
   bannerBox: { borderRadius: 18, overflow: 'hidden', backgroundColor: colors.raised, boxShadow: glow.soft },
-  bannerFill: { position: 'absolute', top: 0, left: 0, width: '100%', height: '100%' },
+  bannerEmpty: { backgroundImage: gradients.banner },
   bannerLogo: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   bannerDots: { position: 'absolute', bottom: 10, alignSelf: 'center', flexDirection: 'row', gap: 5 },
   bannerDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: 'rgba(255, 243, 214, 0.5)' },

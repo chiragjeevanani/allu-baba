@@ -833,7 +833,7 @@
   .tile-jobs { background: linear-gradient(135deg, #18B5A5, #0A5E56); }
   .tile-icon { display: flex; flex: none; align-items: center; justify-content: center; width: 50px; height: 50px; border-radius: 14px; background: rgba(0, 0, 0, .18); }
   .tile-title { font-size: 16px; line-height: 20px; font-weight: 800; }
-  .tile-hint { font-size: 11px; line-height: 15px; opacity: .85; }
+  .tile-hint { padding-right: 18px; font-size: 11px; line-height: 15px; opacity: .85; }
   .tile-live { align-self: flex-start; margin-bottom: 2px; padding: 0 6px; border-radius: 4px; background: #E81E2A; font-size: 10px; line-height: 14px; font-weight: 800; }
   .tile-arrow { position: absolute; right: 8px; bottom: 8px; display: flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 11px; background: rgba(0, 0, 0, .28); }
   .discover-more { margin-top: 18px; h2 { margin: 0 0 6px; } }

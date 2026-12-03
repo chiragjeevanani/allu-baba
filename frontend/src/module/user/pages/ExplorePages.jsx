@@ -1,12 +1,12 @@
 import { useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
 import { api, query } from '../api/client'
 import { GoldCard, Logo, Pill, Script } from '../components/brand'
 import PagedList from '../components/PagedList'
 import PostCard from '../components/PostCard'
 import { Art, Avatar, Button, Empty, Icon, Loading, MenuItem, Page, Press, Problem, TextTabs, Txt } from '../components/ui'
 import { useApp } from '../context/appContext'
-import { useAction, useDelayed, useGet, useMemberOnly, usePaged } from '../hooks'
+import { useAction, useDelayed, useGet, useMemberOnly, usePaged, usePlanOnly } from '../hooks'
 import { compact } from '../utils'
 import { NewsPage } from './CinemaPages'
 
@@ -182,6 +182,8 @@ export function BookTicketsPage() {
 /** The Clubs tab: search, then the categories such as Hero and Movie Lovers. */
 export function ClubCategoriesPage() {
   const { t, pick } = useApp()
+  const navigate = useNavigate()
+  const planOnly = usePlanOnly('club_creation_requires_subscription')
   const [text, setText] = useState('')
   const q = useDelayed(text.trim())
   const categories = useGet('/club-categories')
@@ -198,7 +200,7 @@ export function ClubCategoriesPage() {
       </label>
       <div className="club-actions">
         <Pill icon="users-round" title={t('club.mine')} to="/clubs/mine" />
-        <Pill icon="plus" title={t('club.create')} to="/clubs/new" />
+        <Pill icon="plus" title={t('club.create')} onClick={() => planOnly(() => navigate('/clubs/new'))} />
       </div>
     </div>
   )
@@ -207,7 +209,7 @@ export function ClubCategoriesPage() {
       <PagedList result={found} header={header} empty={t('club.empty')} renderItem={(club) => (
         <Press to={`/clubs/${club.id}`} className="group-row">
           <Avatar person={{ display_name: club.name, avatar_url: club.photo_url }} size={46} />
-          <span className="flex"><Txt kind="label" color="cream">{club.name}</Txt><Txt kind="small" color="muted">{t('clubs.members', { n: compact(club.member_count) })}</Txt></span>
+          <span className="flex"><Txt kind="label" color="cream">{club.name}</Txt><Txt kind="small" color="muted">{t(club.member_count === 1 ? 'clubs.member' : 'clubs.members', { n: compact(club.member_count) })}</Txt></span>
           <Icon name="chevron-right" size={18} color="muted" />
         </Press>
       )} />
@@ -222,7 +224,7 @@ export function ClubCategoriesPage() {
             <Art url={c.banner_url} title={pick(c, 'name')} seed={c.key ?? c.id} bare className="category-art" />
             <span className="flex">
               <Txt className="category-name" color="cream" lines={2}>{t('clubs.categoryClub', { name: pick(c, 'name') })}</Txt>
-              <Txt className="category-members" color="muted">{t('clubs.members', { n: compact(c.member_count) })}</Txt>
+              <Txt className="category-members" color="muted">{t(c.member_count === 1 ? 'clubs.member' : 'clubs.members', { n: compact(c.member_count) })}</Txt>
             </span>
             <Icon name="chevron-right" size={16} color="cream" />
           </Press>
@@ -282,7 +284,7 @@ export function ClubCategoryPage() {
             <Press key={club.id} to={`/clubs/${club.id}`} className="star-tile">
               <Art url={club.photo_url} title={pick(club.star, 'name')} seed={club.id} bare className="star-art" />
               <Txt className="star-name" color="cream" lines={1}>{pick(club.star, 'name')}</Txt>
-              <Txt className="star-members" color="muted">{t('clubs.members', { n: compact(club.member_count) })}</Txt>
+              <Txt className="star-members" color="muted">{t(club.member_count === 1 ? 'clubs.member' : 'clubs.members', { n: compact(club.member_count) })}</Txt>
             </Press>
           ))}
         </div>
@@ -291,7 +293,7 @@ export function ClubCategoryPage() {
           {list.map((club) => (
             <Press key={club.id} to={`/clubs/${club.id}`} className="group-row">
               <Avatar person={{ display_name: club.name, avatar_url: club.photo_url }} size={46} />
-              <span className="flex"><Txt kind="label" color="cream">{club.name}</Txt><Txt kind="small" color="muted">{t('clubs.members', { n: compact(club.member_count) })}</Txt></span>
+              <span className="flex"><Txt kind="label" color="cream">{club.name}</Txt><Txt kind="small" color="muted">{t(club.member_count === 1 ? 'clubs.member' : 'clubs.members', { n: compact(club.member_count) })}</Txt></span>
               <Icon name="chevron-right" size={18} color="muted" />
             </Press>
           ))}

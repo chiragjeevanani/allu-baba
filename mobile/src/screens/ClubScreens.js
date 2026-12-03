@@ -21,7 +21,7 @@ import {
   Txt,
 } from '../components/ui';
 import { useApp } from '../context/AppContext';
-import { useAction, useGet, useMemberOnly, usePaged } from '../hooks';
+import { useAction, useGet, useMemberOnly, usePaged, usePlanOnly } from '../hooks';
 import { Alert } from '../lib/alert';
 import { api } from '../lib/api';
 import { colors } from '../theme';
@@ -107,7 +107,7 @@ function ClubCard({ club, width }) {
 export function ClubsScreen() {
   const { t, ready } = useApp();
   const navigation = useNavigation();
-  const memberOnly = useMemberOnly();
+  const planOnly = usePlanOnly('club_creation_requires_subscription');
   const { width } = useWindowDimensions();
   const [text, setText] = useState('');
   const [filter, setFilter] = useState('');
@@ -139,7 +139,7 @@ export function ClubsScreen() {
               icon="plus"
               title={t('club.create')}
               onPress={() =>
-                memberOnly(() => navigation.navigate('CreateClub'))
+                planOnly(() => navigation.navigate('CreateClub'))
               }
             />
           </View>

@@ -115,6 +115,8 @@ android {
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
+            // Installs beside the release app, so testing doesn't remove it.
+            applicationIdSuffix ".debug"
         }
         release {
             // Never signed with the public debug key. Without your own key, the release build is left unsigned.

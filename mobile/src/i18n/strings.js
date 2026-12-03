@@ -328,6 +328,7 @@ export const strings = {
   'clubs.subtitle': ['Join Your Favourite Fan Clubs', 'మీకు ఇష్టమైన ఫ్యాన్ క్లబ్‌లలో చేరండి'],
   'clubs.search': ['Search Clubs...', 'క్లబ్‌లు వెతకండి...'],
   'clubs.categoryClub': ['{name} Fans Club', '{name} ఫ్యాన్స్ క్లబ్'],
+  'clubs.member': ['{n} Member', '{n} సభ్యుడు'],
   'clubs.members': ['{n} Members', '{n} సభ్యులు'],
   'clubs.membersLabel': ['Members', 'సభ్యులు'],
   'clubs.posts': ['Posts', 'పోస్ట్‌లు'],

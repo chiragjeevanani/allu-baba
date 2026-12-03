@@ -7,7 +7,7 @@ import PostCard from '../components/PostCard'
 import { PersonRow } from '../components/shared'
 import { Art, Button, Choices, Empty, Field, FileButton, Icon, Loading, Notice, Page, Press, Problem, Row, Status, Txt } from '../components/ui'
 import { useApp } from '../context/appContext'
-import { useAction, useDelayed, useGet, useGoBack, useMemberOnly, usePaged } from '../hooks'
+import { useAction, useDelayed, useGet, useGoBack, useMemberOnly, usePaged, usePlanOnly } from '../hooks'
 import { shrinkPhoto } from '../utils'
 
 function Members({ club }) {
@@ -49,7 +49,7 @@ const ClubCard = ({ club }) => (
 export function ClubsPage() {
   const { t, ready } = useApp()
   const navigate = useNavigate()
-  const memberOnly = useMemberOnly()
+  const planOnly = usePlanOnly('club_creation_requires_subscription')
   const [text, setText] = useState('')
   const [filter, setFilter] = useState('')
   const q = useDelayed(text.trim())
@@ -62,7 +62,7 @@ export function ClubsPage() {
       <div>
         <div className="tools tools-12">
           <Field placeholder={t('club.search')} value={text} onChange={setText} type="search" maxLength={80} />
-          <Button kind="secondary" icon="plus" title={t('club.create')} onClick={() => memberOnly(() => navigate('/clubs/new'))} />
+          <Button kind="secondary" icon="plus" title={t('club.create')} onClick={() => planOnly(() => navigate('/clubs/new'))} />
         </div>
         <Choices scroll optional options={filters.map((id) => ({ id, name: t(`club.${id}`) }))} value={filter} onChange={setFilter} />
         {featured && <FeaturedClub club={featured} />}

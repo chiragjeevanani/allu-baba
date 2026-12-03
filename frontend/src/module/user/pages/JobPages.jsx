@@ -1,11 +1,11 @@
 import { Alert } from '@app/lib/alert'
 import { useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
 import { api } from '../api/client'
 import PagedList from '../components/PagedList'
 import { Button, Choices, Field, Loading, Notice, Page, Press, Problem, Section, Status, Txt } from '../components/ui'
 import { useApp } from '../context/appContext'
-import { useAction, useDelayed, useFormat, useGet, useGoBack, useJobCategories, usePaged } from '../hooks'
+import { useAction, useDelayed, useFormat, useGet, useGoBack, useJobCategories, usePaged, usePlanOnly } from '../hooks'
 import { inDays } from '../utils'
 
 function JobRow({ job, mine }) {
@@ -25,6 +25,8 @@ function JobRow({ job, mine }) {
 
 export function JobsPage() {
   const { t, settings } = useApp()
+  const navigate = useNavigate()
+  const planOnly = usePlanOnly('job_posting_requires_subscription')
   const categories = useJobCategories()
   const [text, setText] = useState('')
   const [place, setPlace] = useState('')
@@ -37,7 +39,7 @@ export function JobsPage() {
           <div className="tools">
             <Field placeholder={t('jobs.search')} value={text} onChange={setText} type="search" maxLength={80} />
             <Field placeholder={t('jobs.location')} value={place} onChange={setPlace} maxLength={80} />
-            {settings.job_submissions_enabled && <Button kind="secondary" icon="plus" title={t('jobs.submit')} to="/jobs/new" />}
+            {settings.job_submissions_enabled && <Button kind="secondary" icon="plus" title={t('jobs.submit')} onClick={() => planOnly(() => navigate('/jobs/new'))} />}
           </div>
           <Choices scroll optional options={categories} value={category} onChange={setCategory} />
         </div>

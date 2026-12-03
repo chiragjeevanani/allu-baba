@@ -18,6 +18,7 @@ import {
   useFormat,
   useGet,
   useMemberOnly,
+  usePlanOnly,
   usePaged,
 } from '../hooks';
 import { Alert } from '../lib/alert';
@@ -63,7 +64,7 @@ function JobRow({ job, mine }) {
 export function JobsScreen() {
   const { t, settings } = useApp();
   const navigation = useNavigation();
-  const memberOnly = useMemberOnly();
+  const planOnly = usePlanOnly('job_posting_requires_subscription');
   const categories = useCategories();
   const [text, setText] = useState('');
   const [place, setPlace] = useState('');
@@ -97,7 +98,7 @@ export function JobsScreen() {
                 kind="secondary"
                 icon="plus"
                 title={t('jobs.submit')}
-                onPress={() => memberOnly(() => navigation.navigate('JobForm'))}
+                onPress={() => planOnly(() => navigation.navigate('JobForm'))}
               />
             )}
           </View>

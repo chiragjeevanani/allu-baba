@@ -74,6 +74,28 @@ export function useMemberOnly() {
   );
 }
 
+/**
+ * Like useMemberOnly, for things the admin panel keeps for members with a plan (the setting named by `key`).
+ * Members without a plan are offered the plans before they fill anything in.
+ */
+export function usePlanOnly(key) {
+  const { ready, user, settings, t } = useApp();
+  const navigation = useNavigation();
+  const planNeeded = settings[key] === true && !user?.subscription;
+  return useCallback(
+    action => {
+      if (!ready) navigation.navigate('Login');
+      else if (planNeeded) {
+        Alert.alert(t('reg.planOnly'), t('error.SUBSCRIPTION_REQUIRED'), [
+          { text: t('common.cancel'), style: 'cancel' },
+          { text: t('membership.see'), onPress: () => navigation.navigate('Membership') },
+        ]);
+      } else action();
+    },
+    [ready, planNeeded, navigation, t],
+  );
+}
+
 /** Updates one post everywhere it is loaded, so a like doesn't reload the whole feed. */
 export function useUpdatePost() {
   const queryClient = useQueryClient();
