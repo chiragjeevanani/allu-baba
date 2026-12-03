@@ -283,6 +283,23 @@ const ONCE = [
       'Sony LIV': 'Live Sports & Entertainment', Aha: 'Telugu Entertainment', 'Sun NXT': 'South Indian Entertainment', ManoramaMAX: 'Malayalam Entertainment' }
     for (const [name, tagline] of Object.entries(taglines)) await db.updateMany('ott_platforms', { name, tagline: { $exists: false } }, { $set: { tagline } })
   }],
+  ['2026-12-03-movie-videos', async () => {
+    // The six kinds of movie videos in the client's sheet, each opening a YouTube search. Older demo tiles are renamed in place.
+    const search = (q) => `https://www.youtube.com/results?search_query=${encodeURIComponent(q).replace(/%20/g, '+')}`
+    const tiles = [
+      ['Trailers & teasers', 'ట్రైలర్‌లు & టీజర్‌లు', 'Latest Telugu movie trailers', 'Latest trailers'],
+      ['Star interviews', 'స్టార్ ఇంటర్వ్యూలు', 'Telugu heroes interviews', 'Interviews'],
+      ['Behind the scenes', 'మేకింగ్ వీడియోలు', 'Telugu movie making behind the scenes'],
+      ['Movie songs', 'సినిమా పాటలు', 'Telugu latest songs', 'New songs'],
+      ['Movie reviews', 'సినిమా సమీక్షలు', 'Telugu latest movie reviews', 'Movie reviews'],
+      ['Dubbed movies', 'డబ్బింగ్ సినిమాలు', 'Dubbed movies in Telugu full'],
+    ]
+    for (const [i, [title, title_te, q, old]] of tiles.entries()) {
+      const set = { title, title_te, url: search(q), sort_order: i + 1, updated_at: new Date() }
+      const renamed = old ? await db.change('youtube_shortcuts', { title: old }, { $set: set }) : null
+      if (!renamed) await db.insertIfNew('youtube_shortcuts', { title }, { ...set, is_active: true })
+    }
+  }],
   ['2026-12-03-ticket-providers', async () => {
     // Databases from before 3 Dec: BookMyShow and District get their links, and PVR and INOX (now one company) make way for PVR INOX.
     const info = {

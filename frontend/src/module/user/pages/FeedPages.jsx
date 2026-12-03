@@ -5,6 +5,7 @@ import { api } from '../api/client'
 import PagedList from '../components/PagedList'
 import PostCard from '../components/PostCard'
 import { PersonRow } from '../components/shared'
+import { Verified } from '../components/brand'
 import { Avatar, Button, Choices, Field, IconButton, Loading, Page, Press, Problem, Row, Status, Txt } from '../components/ui'
 import { useApp } from '../context/appContext'
 import { useAction, useDelayed, useFormat, useGet, useGoBack, useMemberOnly, usePaged } from '../hooks'
@@ -69,7 +70,7 @@ function Comment({ comment, postId, onReply, isReply }) {
         <Press to={`/u/${comment.author.id}`} label={comment.author.display_name}><Avatar person={comment.author} size={34} /></Press>
         <div className="flex">
           <Txt kind="small">
-            <span className="bold">{comment.author.display_name}</span>{'  '}<span className="muted">{ago(comment.created_at)}</span>
+            <span className="bold">{comment.author.display_name}</span>{comment.author.verified && <> <Verified size={14} label={t('post.verified')} /></>}{'  '}<span className="muted">{ago(comment.created_at)}</span>
           </Txt>
           <Txt>{comment.body}</Txt>
           {comment.status === 'pending' && <Status value="pending" />}

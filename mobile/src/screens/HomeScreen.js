@@ -370,22 +370,28 @@ export function PremiumCard() {
   );
 }
 
+// In the order of the "Three Lines" menu in the client's Excel sheet (3 Dec 2026), then the extras.
+// [icon, title, screen, members only, params]. The website has the same list in layouts/UserLayout.jsx.
 const MENU = [
   ['user', 'me.title', 'Me', true],
-  ['bell', 'tabs.Alerts', 'Alerts', true],
-  ['trophy', 'discover.FanOfTheDay', 'FanOfTheDay'],
-  ['clapperboard', 'discover.Movies', 'Movies'],
-  ['star', 'discover.Celebrities', 'Celebrities'],
   ['ticket', 'discover.Tickets', 'Tickets'],
-  ['tv', 'discover.Ott', 'Ott'],
-  ['newspaper', 'discover.News', 'News'],
-  ['tv-minimal-play', 'discover.Watch', 'Watch'],
+  ['tv', 'discover.LiveTv', 'Live', false, { kind: 'tv' }],
+  ['radio', 'discover.LiveRadio', 'Live', false, { kind: 'fm' }],
+  ['file-text', 'discover.MovieNews', 'MovieNews'],
+  ['tv-minimal-play', 'discover.OttPlatforms', 'Ott'],
+  ['clapperboard', 'discover.MovieVideos', 'Watch'],
+  ['film', 'discover.Movies', 'Movies'],
   ['briefcase-business', 'discover.Jobs', 'Jobs'],
+  ['users-round', 'tabs.Clubs', 'Clubs'],
+  ['trophy', 'discover.FanOfTheDay', 'FanOfTheDay'],
   ['crown', 'membership.title', 'Membership', true],
   ['coins', 'points.title', 'Points', true],
-  ['bookmark', 'post.saved', 'Saved', true],
+  ['bell', 'tabs.Alerts', 'Alerts', true],
   ['settings', 'settings.title', 'Settings'],
   ['life-buoy', 'grievance.title', 'Grievance'],
+  ['star', 'discover.Celebrities', 'Celebrities'],
+  ['newspaper', 'discover.News', 'News'],
+  ['bookmark', 'post.saved', 'Saved', true],
 ];
 
 /** The menu behind the button at the top left. */
@@ -394,10 +400,10 @@ function Menu({ onClose }) {
   const navigation = useNavigation();
   const memberOnly = useMemberOnly();
   const insets = useSafeAreaInsets();
-  const go = (screen, members) => {
+  const go = (screen, members, params) => {
     onClose();
-    if (members) memberOnly(() => navigation.navigate(screen));
-    else navigation.navigate(screen);
+    if (members) memberOnly(() => navigation.navigate(screen, params));
+    else navigation.navigate(screen, params);
   };
   return (
     <Modal transparent animationType="fade" visible onRequestClose={onClose}>
@@ -423,8 +429,8 @@ function Menu({ onClose }) {
             </View>
           </Pressable>
           <ScrollView>
-            {MENU.map(([icon, title, screen, members]) => (
-              <MenuItem key={screen} icon={icon} title={t(title)} onPress={() => go(screen, members)} />
+            {MENU.map(([icon, title, screen, members, params]) => (
+              <MenuItem key={title} icon={icon} title={t(title)} onPress={() => go(screen, members, params)} />
             ))}
           </ScrollView>
         </View>

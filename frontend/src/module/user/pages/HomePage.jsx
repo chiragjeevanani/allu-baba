@@ -194,11 +194,15 @@ export function PremiumCard() {
   )
 }
 
+// In the order of the "Three Lines" menu in the client's Excel sheet (3 Dec 2026), then the extras. Matches MENU in the app's HomeScreen.js.
 const MENU = [
-  ['user', 'me.title', '/me'], ['bell', 'tabs.Alerts', '/alerts'], ['trophy', 'discover.FanOfTheDay', '/fan-of-the-day'], ['clapperboard', 'discover.Movies', '/movies'],
-  ['star', 'discover.Celebrities', '/stars'], ['ticket', 'discover.Tickets', '/tickets'], ['tv', 'discover.Ott', '/ott'], ['newspaper', 'discover.News', '/news'],
-  ['tv-minimal-play', 'discover.Watch', '/watch'], ['briefcase-business', 'discover.Jobs', '/jobs'], ['crown', 'membership.title', '/membership'],
-  ['coins', 'points.title', '/points'], ['bookmark', 'post.saved', '/saved'], ['settings', 'settings.title', '/settings'], ['life-buoy', 'grievance.title', '/help'],
+  ['user', 'me.title', '/me'], ['ticket', 'discover.Tickets', '/tickets'], ['tv', 'discover.LiveTv', '/live/tv'],
+  ['radio', 'discover.LiveRadio', '/live/fm'], ['file-text', 'discover.MovieNews', '/movie-news'], ['tv-minimal-play', 'discover.OttPlatforms', '/ott'],
+  ['clapperboard', 'discover.MovieVideos', '/watch'], ['film', 'discover.Movies', '/movies'], ['briefcase-business', 'discover.Jobs', '/jobs'],
+  ['users-round', 'tabs.Clubs', '/clubs'], ['trophy', 'discover.FanOfTheDay', '/fan-of-the-day'], ['crown', 'membership.title', '/membership'],
+  ['coins', 'points.title', '/points'], ['bell', 'tabs.Alerts', '/alerts'], ['settings', 'settings.title', '/settings'],
+  ['life-buoy', 'grievance.title', '/help'], ['star', 'discover.Celebrities', '/stars'], ['newspaper', 'discover.News', '/news'],
+  ['bookmark', 'post.saved', '/saved'],
 ]
 
 /** The menu behind the button at the top left. */

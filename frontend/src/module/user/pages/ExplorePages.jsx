@@ -62,13 +62,19 @@ export function DiscoverPage() {
 
 const Logomark = ({ item, size = 46 }) => <Avatar person={{ display_name: item.name, avatar_url: item.logo_url }} size={size} />
 
+/** Telugu groups first, as in the client's sheet (Hindi first for members reading in Hindi). Channels without a group go last. */
+const orderGroups = (items, language) => {
+  const rank = (g) => (!g ? 3 : /hindi/i.test(g) ? (language === 'hi' ? 0 : 2) : /telugu/i.test(g) ? (language === 'hi' ? 1 : 0) : 1)
+  return [...new Set(items.map((x) => x.group || ''))].sort((a, b) => rank(a) - rank(b))
+}
+
 /** Live TV, Live News and Live Radio: channels in groups. Channels without a link yet are shown greyed out. */
 export function LivePage() {
-  const { t } = useApp()
+  const { t, language } = useApp()
   const { kind } = useParams()
   const result = useGet(`/live-links?kind=${kind}`)
   const items = result.data?.items ?? []
-  const groups = [...new Set(items.map((x) => x.group || ''))]
+  const groups = orderGroups(items, language)
   return (
     <Page result={result}>
       <Txt kind="small" color="muted">{t('live.note')}</Txt>
@@ -96,13 +102,13 @@ export function LivePage() {
 
 /** Film news: the film news websites the client chose, and the team's news. */
 export function MovieNewsPage() {
-  const { t } = useApp()
+  const { t, language } = useApp()
   const [tab, setTab] = useState('websites')
   const sites = useGet('/live-links?kind=website')
   const items = sites.data?.items ?? []
   const tabs = <TextTabs options={['websites', 'articles'].map((id) => ({ id, name: t(`movienews.${id}`) }))} value={tab} onChange={setTab} />
   if (tab === 'articles') return <>{tabs}<NewsPage /></>
-  const groups = [...new Set(items.map((x) => x.group || ''))]
+  const groups = orderGroups(items, language)
   return (
     <>
       {tabs}
@@ -123,6 +129,13 @@ export function MovieNewsPage() {
       </Page>
     </>
   )
+}
+
+// The client wants a poster tap to go straight to booking: the link for the chosen city first, BookMyShow before
+// other sites, and the movie page only when there is no link at all.
+const bookingLink = (movie, city) => {
+  const score = (l) => (city && l.city === city ? 2 : l.city ? -1 : 0) + (/bookmyshow/i.test(l.provider) ? 1 : 0)
+  return [...(movie.ticket_links ?? [])].sort((a, b) => score(b) - score(a))[0]?.url
 }
 
 /** Book Tickets: popular movies, then the booking apps for your city. Booking happens on their own sites. */
@@ -159,7 +172,7 @@ export function BookTicketsPage() {
       {movies.isPending ? <Loading /> : (
         <div className="poster-row">
           {(movies.data?.items ?? []).map((movie) => (
-            <Press key={movie.id} to={`/movies/${movie.id}`} className="poster-card"><Art url={movie.poster_url} title={pick(movie, 'title')} seed={movie.id} className="poster-art" /></Press>
+            <Press key={movie.id} {...(bookingLink(movie, city) ? { href: bookingLink(movie, city) } : { to: `/movies/${movie.id}` })} className="poster-card"><Art url={movie.poster_url} title={pick(movie, 'title')} seed={movie.id} className="poster-art" /></Press>
           ))}
           {movies.data?.items?.length === 0 && <Txt color="muted">{t('tickets.empty')}</Txt>}
         </div>

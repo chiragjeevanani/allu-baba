@@ -10,6 +10,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import PagedList from '../components/PagedList';
 import PostCard from '../components/PostCard';
+import { Verified } from '../components/brand';
 import {
   Avatar,
   Button,
@@ -195,15 +196,15 @@ function Comment({ comment, postId, onReply, isReply }) {
           <Avatar person={comment.author} size={34} />
         </Pressable>
         <View style={s.flex}>
-          <Txt kind="small">
-            <Txt kind="small" style={s.bold}>
+          <Row style={s.commentHead}>
+            <Txt kind="small" style={s.bold} numberOfLines={1}>
               {comment.author.display_name}
             </Txt>
-            {'  '}
+            {comment.author.verified && <Verified size={14} label={t('post.verified')} />}
             <Txt kind="small" color={colors.muted}>
               {ago(comment.created_at)}
             </Txt>
-          </Txt>
+          </Row>
           <Txt>{comment.body}</Txt>
           {comment.status === 'pending' && <Status value="pending" />}
         </View>
@@ -443,7 +444,8 @@ const s = StyleSheet.create({
   padded: { padding: 16 },
   wrap: { flexWrap: 'wrap' },
   top: { alignItems: 'flex-start' },
-  bold: { fontWeight: '700' },
+  bold: { fontWeight: '700', flexShrink: 1 },
+  commentHead: { gap: 6, alignItems: 'center' },
   banner: {
     backgroundColor: colors.surface,
     margin: 16,

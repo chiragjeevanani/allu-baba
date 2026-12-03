@@ -211,13 +211,7 @@ async function seed() {
   await db.insert('tv_channels', {
     name: 'Demo TV', url: 'https://example.com', domains: ['example.com'], language: 'te', description: 'Replace with approved official channels', is_featured: false, is_active: true, sort_order: 0,
   })
-  const shortcuts = [
-    ['Latest trailers', 'తాజా ట్రైలర్‌లు', 'latest+telugu+movie+trailers'], ['New songs', 'కొత్త పాటలు', 'latest+telugu+songs'],
-    ['Movie reviews', 'సినిమా సమీక్షలు', 'telugu+movie+reviews'], ['Interviews', 'ఇంటర్వ్యూలు', 'telugu+cinema+interviews'],
-  ]
-  for (const [i, [title, titleTe, q]] of shortcuts.entries()) {
-    await db.insert('youtube_shortcuts', { title, title_te: titleTe, url: `https://www.youtube.com/results?search_query=${q}`, is_active: true, sort_order: i + 1 })
-  }
+  // The movie video tiles (trailers, interviews and so on) come from setup.js, so every database has them.
   // The client will supply the real links. These only show how the section looks.
   const live = [
     ['tv', 'Demo news channel', 'Replace with a free live TV link from the client', 'https://example.com/tv/news', 'te', 1],
