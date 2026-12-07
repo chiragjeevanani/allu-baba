@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { Image, ScrollView, StyleSheet, View } from 'react-native';
 import PagedList from '../components/PagedList';
 import PostCard from '../components/PostCard';
+import { BrandIcon } from '../components/brand';
 import { Pressy, Wiggle } from '../components/motion';
 import {
   Art,
@@ -959,7 +960,7 @@ export function WatchScreen() {
                     pressed && s.dim,
                   ]}
                 >
-                  <Icon name="circle-play" size={28} color={text} />
+                  <BrandIcon name="youtube" size={34} />
                   <Txt kind="heading" color={text}>
                     {pick(item, 'title')}
                   </Txt>
@@ -982,7 +983,7 @@ export function WatchScreen() {
               >
                 <Image source={{ uri: youtubeThumb(youtubeId(video.url)) }} style={s.videoThumb} />
                 <View style={s.videoPlay}>
-                  <Icon name="play" size={18} color="#fff" />
+                  <BrandIcon name="youtube" size={40} />
                 </View>
                 <Txt kind="small" color={colors.cream} numberOfLines={2} style={s.videoTitle}>
                   {video.title}
@@ -993,7 +994,8 @@ export function WatchScreen() {
         </Section>
       )}
       {Object.entries(LIVE).map(([kind, [title, icon]]) => {
-        const items = live.filter(item => item.kind === kind);
+        // Only channels with a working link, each with its own logo.
+        const items = live.filter(item => item.kind === kind && item.url);
         if (!items.length) return null;
         return (
           <Section key={kind} title={t(title)}>
@@ -1005,7 +1007,7 @@ export function WatchScreen() {
                 style={({ pressed }) => [s.watch, pressed && s.dim]}
               >
                 <View style={s.liveIcon}>
-                  <Icon name={icon} color={colors.accent} />
+                  {item.logo_url ? <Avatar person={{ display_name: item.name, avatar_url: item.logo_url }} size={40} /> : <Icon name={icon} color={colors.accent} />}
                 </View>
                 <View style={s.flex}>
                   <Txt kind="label">{item.name}</Txt>
@@ -1112,16 +1114,6 @@ const s = StyleSheet.create({
   videoRow: { gap: 10 },
   videoCard: { width: 200, gap: 6 },
   videoThumb: { width: 200, height: 112, borderRadius: 12, backgroundColor: '#000' },
-  videoPlay: {
-    position: 'absolute',
-    top: 38,
-    left: 78,
-    width: 44,
-    height: 32,
-    borderRadius: 9,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#FF0000',
-  },
+  videoPlay: { position: 'absolute', top: 36, left: 80 },
   videoTitle: { fontWeight: '600' },
 });

@@ -47,6 +47,21 @@ export function Logo({ size = 40, tagline }) {
   );
 }
 
+/** The official YouTube and Instagram app icons, for links to those apps. */
+const BRAND_ICONS = {
+  youtube: require('../assets/brands/youtube.png'),
+  instagram: require('../assets/brands/instagram.png'),
+};
+export function BrandIcon({ name, size = 28, round }) {
+  return (
+    <Image
+      source={BRAND_ICONS[name]}
+      accessible={false}
+      style={{ width: size, height: size, borderRadius: round ? size / 2 : size * 0.23 }}
+    />
+  );
+}
+
 /** Gold script for short lines such as "Be a part of Allu Baba!". */
 export const Script = ({ children, size = 20, style }) => (
   <Text style={[s.script, { fontSize: size, lineHeight: size * 1.3 }, style]}>

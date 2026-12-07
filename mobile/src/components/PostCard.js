@@ -26,7 +26,7 @@ import { api } from '../lib/api';
 import { openLink } from '../lib/links';
 import { isInstagram, translateUrl, youtubeId, youtubeThumb } from '../lib/video';
 import { colors, glow } from '../theme';
-import { Pill, Verified } from './brand';
+import { BrandIcon, Pill, Verified } from './brand';
 import { FadeIn, Pop, PopIn, Pressy } from './motion';
 import { Avatar, Icon, IconButton, Poster, Row, Status, Txt } from './ui';
 
@@ -276,12 +276,7 @@ function LinkPreview({ url }) {
       >
         <Image source={{ uri: youtubeThumb(video) }} style={StyleSheet.absoluteFill} resizeMode="cover" />
         <View style={s.videoPlay}>
-          <Icon name="play" size={26} color="#fff" />
-        </View>
-        <View style={s.videoBrand}>
-          <Txt kind="small" color="#fff" style={s.strong}>
-            YouTube
-          </Txt>
+          <BrandIcon name="youtube" size={56} />
         </View>
       </Pressy>
     );
@@ -289,7 +284,7 @@ function LinkPreview({ url }) {
   const insta = isInstagram(url);
   return (
     <Pressable accessibilityRole="link" style={[s.link, insta && s.instaLink]} onPress={() => openLink(url, t('error.link'))}>
-      <Icon name={insta ? 'camera' : 'link'} size={18} color={insta ? '#fff' : colors.accent} />
+      {insta ? <BrandIcon name="instagram" size={22} /> : <Icon name="link" size={18} color={colors.accent} />}
       <Txt kind="small" color={insta ? '#fff' : colors.accent} numberOfLines={1} style={s.flex}>
         {insta ? t('post.instagram') : url.replace('https://', '')}
       </Txt>
@@ -771,23 +766,7 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  videoPlay: {
-    width: 62,
-    height: 44,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#FF0000',
-  },
-  videoBrand: {
-    position: 'absolute',
-    left: 10,
-    bottom: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 8,
-    backgroundColor: 'rgba(0, 0, 0, 0.6)',
-  },
+  videoPlay: { borderRadius: 14, boxShadow: '0 2px 10px rgba(0, 0, 0, 0.5)' },
   instaLink: { backgroundColor: '#D62976' },
   bodyText: { fontSize: 17, lineHeight: 26 },
   link: {

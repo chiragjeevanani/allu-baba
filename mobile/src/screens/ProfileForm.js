@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { launchCamera, launchImageLibrary } from 'react-native-image-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Script } from '../components/brand';
+import { BrandIcon, Script } from '../components/brand';
 import { PopIn, Pressy } from '../components/motion';
 import {
   Avatar,
@@ -36,8 +36,6 @@ import { colors, glow } from '../theme';
 // Matches module/user/pages/ProfileForm.jsx on the website, so change both together.
 
 const SITES = {
-  instagram: { base: 'https://www.instagram.com/', domain: 'instagram.com' },
-  youtube: { base: 'https://www.youtube.com/@', domain: 'youtube.com' },
 };
 
 /** Members can type their Instagram or YouTube name, or paste a link. Both are saved as a link. */
@@ -236,17 +234,9 @@ function StarStrip({ value, onChange }) {
   );
 }
 
-/** The Instagram and YouTube marks, drawn so no brand icon set is needed. */
-const Instagram = () => (
-  <View style={s.instagram}>
-    <Icon name="camera" size={13} color="#fff" />
-  </View>
-);
-const YouTube = () => (
-  <View style={s.youtube}>
-    <Icon name="play" size={11} color="#fff" />
-  </View>
-);
+/** The official Instagram and YouTube icons. */
+const Instagram = () => <BrandIcon name="instagram" size={24} />;
+const YouTube = () => <BrandIcon name="youtube" size={24} />;
 
 const PLAN_RANK = { regular: 1, super: 2 };
 

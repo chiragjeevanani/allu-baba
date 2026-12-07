@@ -1,6 +1,4 @@
 # Secrets and local settings
-.env
-.env.*
 !.env.example
 .vercel
 
@@ -13,3 +11,4 @@ node_modules
 
 .vercel
 /*.apk
+config.bat

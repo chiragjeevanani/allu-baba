@@ -7,7 +7,7 @@ import { useAction, useFormat, useGoBack, useMemberOnly, useUpdatePost } from '.
 import { isInstagram, translateUrl, youtubeId, youtubeThumb } from '@app/lib/video'
 import { ANIMATED, compact, EMOJI, shareText, video } from '../utils'
 import { Pop } from './motion'
-import { Pill, Verified } from './brand'
+import { BrandIcon, Pill, Verified } from './brand'
 import { Avatar, Icon, IconButton, Poster, Press, Row, Status, Txt } from './ui'
 
 // Matches mobile/src/components/PostCard.js, so change both together.
@@ -120,15 +120,14 @@ function LinkPreview({ url }) {
     ) : (
       <Press label={t('player.play')} onClick={() => setPlaying(true)} className="video-link">
         <img src={youtubeThumb(id)} alt="" loading="lazy" />
-        <span className="video-play"><Icon name="play" size={26} /></span>
-        <span className="video-brand">YouTube</span>
+        <span className="video-play"><BrandIcon name="youtube" size={56} /></span>
       </Press>
     )
   }
   const insta = isInstagram(url)
   return (
     <Press href={url} className={`card-link${insta ? ' insta-link' : ''}`}>
-      <Icon name={insta ? 'camera' : 'link'} size={18} color={insta ? undefined : 'accent'} />
+      {insta ? <BrandIcon name="instagram" size={22} /> : <Icon name="link" size={18} color="accent" />}
       <Txt kind="small" color={insta ? undefined : 'accent'} lines={1} className="flex">{insta ? t('post.instagram') : url.replace('https://', '')}</Txt>
       <Icon name="external-link" size={16} color={insta ? undefined : 'accent'} />
     </Press>

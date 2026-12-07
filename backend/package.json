@@ -12,8 +12,8 @@
     "migrate": "node --env-file-if-exists=.env src/db/setup.js",
     "seed:demo": "node --env-file-if-exists=.env src/db/seed-demo.js",
     "grant-admin": "node --env-file-if-exists=.env scripts/grant-admin.js",
-    "dev": "node --env-file-if-exists=.env --watch src/server.js",
-    "start": "node --env-file-if-exists=.env src/server.js",
+    "dev": "node init && node --env-file-if-exists=.env --watch src/server.js",
+    "start": "node init && node --env-file-if-exists=.env src/server.js",
     "openapi": "node --env-file-if-exists=.env scripts/export-openapi.js",
     "test": "node scripts/run-tests.js"
   },

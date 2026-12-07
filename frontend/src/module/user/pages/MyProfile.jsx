@@ -1,7 +1,7 @@
 import { Alert } from '@app/lib/alert'
 import { useRef, useState } from 'react'
 import { api } from '../api/client'
-import { GoldCard, Pill, Verified } from '../components/brand'
+import { BrandIcon, GoldCard, Pill, Verified } from '../components/brand'
 import PagedList from '../components/PagedList'
 import PostCard from '../components/PostCard'
 import { Art, Avatar, Button, Icon, Page, Press, Spinner, Txt } from '../components/ui'
@@ -12,8 +12,8 @@ import { compact, handleOf, shareProfile, shrinkPhoto } from '../utils'
 // My Profile and About Me, as the client sent them on 2 Dec 2026. Other members' profiles use the same top part.
 // Matches mobile/src/screens/MyProfile.js, so change both together.
 
-const Instagram = () => <span className="social-mark social-instagram"><Icon name="camera" size={15} /></span>
-const YouTube = () => <span className="social-mark social-youtube"><Icon name="play" size={14} /></span>
+const Instagram = () => <BrandIcon name="instagram" size={30} />
+const YouTube = () => <BrandIcon name="youtube" size={30} />
 
 function Stat({ icon, value, label, to }) {
   const inner = (

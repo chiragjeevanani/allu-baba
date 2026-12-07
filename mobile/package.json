@@ -6,7 +6,7 @@
     "android": "node scripts/rn.js run-android",
     "ios": "node scripts/rn.js run-ios",
     "lint": "eslint .",
-    "start": "node scripts/rn.js start",
+    "start": "node init && node scripts/rn.js start",
     "test": "jest",
     "bundle:check": "node scripts/rn.js bundle --platform android --dev false --entry-file index.js --bundle-output android/app/build/check.bundle",
     "reverse": "adb reverse tcp:4000 tcp:4000",

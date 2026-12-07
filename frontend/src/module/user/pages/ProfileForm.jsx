@@ -2,7 +2,7 @@ import { Alert } from '@app/lib/alert'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
-import { Script } from '../components/brand'
+import { BrandIcon, Script } from '../components/brand'
 import { Avatar, Button, Icon, IconButton, Notice, Press, Spinner, Toggle, Txt } from '../components/ui'
 import { useApp } from '../context/appContext'
 import { useAction, useErrorText, useFormat, useGet, useGoBack } from '../hooks'
@@ -108,8 +108,8 @@ function StarStrip({ value, onChange }) {
   )
 }
 
-const Instagram = () => <span className="brand-instagram"><Icon name="camera" size={13} color="ink" /></span>
-const YouTube = () => <span className="brand-youtube"><Icon name="play" size={11} color="ink" /></span>
+const Instagram = () => <BrandIcon name="instagram" size={24} />
+const YouTube = () => <BrandIcon name="youtube" size={24} />
 
 /** A hidden file input. camera asks phones to open the front camera. */
 function PhotoInput({ inputRef, camera, onFile }) {

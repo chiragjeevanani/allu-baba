@@ -3,7 +3,7 @@ import React from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { launchCamera, launchImageLibrary } from 'react-native-image-picker';
 import { handleOf } from './ProfileForm';
-import { GoldCard, Pill, Verified } from '../components/brand';
+import { BrandIcon, GoldCard, Pill, Verified } from '../components/brand';
 import { FadeIn, Pressy, Wiggle } from '../components/motion';
 import PagedList from '../components/PagedList';
 import PostCard, { compact } from '../components/PostCard';
@@ -27,16 +27,8 @@ export function shareProfile(t, profile) {
   }).catch(() => {});
 }
 
-const Instagram = ({ size = 40 }) => (
-  <View style={[s.brand, s.instagram, { width: size, height: size, borderRadius: size / 2 }]}>
-    <Icon name="camera" size={size * 0.48} color="#fff" />
-  </View>
-);
-const YouTube = ({ size = 40 }) => (
-  <View style={[s.brand, s.youtube, { width: size, height: size, borderRadius: size / 2 }]}>
-    <Icon name="play" size={size * 0.42} color="#fff" />
-  </View>
-);
+const Instagram = ({ size = 40 }) => <BrandIcon name="instagram" size={size} />;
+const YouTube = ({ size = 40 }) => <BrandIcon name="youtube" size={size} />;
 
 function Stat({ icon, value, label, onPress, first }) {
   return (
@@ -502,7 +494,6 @@ const s = StyleSheet.create({
   },
   clubArt: { width: '100%', height: 56 },
   clubName: { fontSize: 11, lineHeight: 14, fontWeight: '600', textAlign: 'center', minHeight: 28, paddingHorizontal: 4 },
-  brand: { alignItems: 'center', justifyContent: 'center' },
   activeText: { fontSize: 12, lineHeight: 16, fontWeight: '700' },
   socialRow: { flexDirection: 'row', gap: 8 },
   socialLink: {
@@ -533,8 +524,6 @@ const s = StyleSheet.create({
   planDue: { borderColor: colors.bad },
   planAction: { paddingHorizontal: 14, paddingVertical: 6, borderRadius: 16, backgroundColor: colors.accent },
   planActionText: { fontSize: 13, lineHeight: 17, fontWeight: '700' },
-  instagram: { backgroundColor: '#D62976' },
-  youtube: { backgroundColor: '#FF0000' },
   actions: { flexDirection: 'row', gap: 10 },
   action: { flex: 1, minHeight: 46, borderRadius: 23 },
   shareButton: { borderColor: colors.accent, borderWidth: 2 },

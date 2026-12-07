@@ -1,3 +1,5 @@
+import instagramIcon from '@app/assets/brands/instagram.png'
+import youtubeIcon from '@app/assets/brands/youtube.png'
 import { useApp } from '../context/appContext'
 import { Icon, Press, Spinner, Txt } from './ui'
 
@@ -20,6 +22,12 @@ export function Logo({ size = 40, tagline }) {
     </div>
   )
 }
+
+/** The official YouTube and Instagram app icons, for links to those apps. Matches BrandIcon in the app. */
+const BRAND_ICONS = { youtube: youtubeIcon, instagram: instagramIcon }
+export const BrandIcon = ({ name, size = 28, round }) => (
+  <img src={BRAND_ICONS[name]} alt="" width={size} height={size} className="brand-icon" style={{ borderRadius: round ? size / 2 : size * 0.23 }} />
+)
 
 /** Gold script for short lines such as "Be a part of Allu Baba!". */
 export const Script = ({ children, size = 20, className = '' }) => (

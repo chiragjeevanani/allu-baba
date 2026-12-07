@@ -5,6 +5,7 @@ import { youtubeId, youtubeThumb } from '@app/lib/video'
 import { api } from '../api/client'
 import PagedList from '../components/PagedList'
 import PostCard from '../components/PostCard'
+import { BrandIcon } from '../components/brand'
 import { LinkButton } from '../components/shared'
 import { Avatar, Art, Button, Choices, Field, Icon, MenuItem, Notice, Page, Poster, Press, Row, Section, Status, Ticket, Txt } from '../components/ui'
 import { useApp } from '../context/appContext'
@@ -458,7 +459,7 @@ export function WatchPage() {
               const [background, text] = posterColors[1 + (index % (posterColors.length - 1))]
               return (
                 <Press key={item.id} href={item.url} className="shortcut" style={{ background, color: text }}>
-                  <Icon name="circle-play" size={28} />
+                  <BrandIcon name="youtube" size={34} />
                   <Txt kind="heading" style={{ color: text }}>{pick(item, 'title')}</Txt>
                 </Press>
               )
@@ -471,7 +472,7 @@ export function WatchPage() {
           <div className="video-strip">
             {videos.map((video) => (
               <Press key={video.id} label={`${t('player.play')}: ${video.title}`} onClick={() => navigate(`/play/${youtubeId(video.url)}`, { state: { title: video.title } })} className="video-card">
-                <span className="video-card-thumb"><img src={youtubeThumb(youtubeId(video.url))} alt="" loading="lazy" /><span className="video-play"><Icon name="play" size={18} /></span></span>
+                <span className="video-card-thumb"><img src={youtubeThumb(youtubeId(video.url))} alt="" loading="lazy" /><span className="video-play"><BrandIcon name="youtube" size={40} /></span></span>
                 <Txt kind="small" color="cream" lines={2} className="bold">{video.title}</Txt>
               </Press>
             ))}
@@ -479,14 +480,15 @@ export function WatchPage() {
         </Section>
       )}
       {Object.entries(LIVE).map(([kind, [title, icon]]) => {
-        const items = live.filter((item) => item.kind === kind)
+        // Only channels with a working link, each with its own logo.
+        const items = live.filter((item) => item.kind === kind && item.url)
         if (!items.length) return null
         return (
           <Section key={kind} title={t(title)}>
             <div className="live-list">
               {items.map((item) => (
                 <Press key={item.id} href={item.url} className="watch">
-                  <span className="live-icon"><Icon name={icon} color="accent" /></span>
+                  {item.logo_url ? <Avatar person={{ display_name: item.name, avatar_url: item.logo_url }} size={40} /> : <span className="live-icon"><Icon name={icon} color="accent" /></span>}
                   <span className="flex">
                     <Txt kind="label">{item.name}</Txt>
                     {item.description ? <Txt kind="small" color="muted">{item.description}</Txt> : null}
