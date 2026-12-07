@@ -306,7 +306,7 @@ const ONCE = [
     for (const [name, tagline] of Object.entries(taglines)) await db.updateMany('ott_platforms', { name, tagline: { $exists: false } }, { $set: { tagline } })
   }],
   ['2026-12-07-freetv-links', async () => {
-    // Live TV and Live News links on freetv.studio, checked to stream on 7 Dec 2026. Channels that already have a link keep it.
+    // Live TV and Live News links on freetv.studio, checked to play on a phone on 7 Dec 2026. Channels that already have a link keep it.
     const links = [
       ['tv', 'Colors', 'Colors.in'],
       ['tv', 'Colors Cineplex', 'ColorsCineplex.in'],
@@ -317,7 +317,6 @@ const ONCE = [
       ['tv', 'DD National', 'DDNational.in'],
       ['tv', 'Shemaroo TV', 'ShemarooTV.in'],
       ['tv', 'Shemaroo Umang', 'ShemarooUmang.in'],
-      ['tv', 'E24', 'E24.in'],
       ['tv', 'ETV Telugu', 'ETVTelugu.in'],
       ['tv', 'ETV Josh', 'ETVJosh.in'],
       ['tv', 'ETV Plus', 'ETVPlus.in'],
@@ -325,14 +324,12 @@ const ONCE = [
       ['tv', 'ETV Cinema', 'ETVCinema.in'],
       ['tv', 'Star Maa', 'StarMaa.in'],
       ['tv', 'Star Maa Movies', 'StarMaaMovies.in'],
-      ['tv', 'Zee Telugu', 'ZeeTelugu.in'],
       ['tv', 'Mahaa Max', 'MahaaMax.in'],
       ['tv', 'Telugu One', 'TeluguOne.in'],
       ['news', 'Aaj Tak', 'AajTak.in'],
       ['news', 'ABP News', 'ABPNews.in'],
       ['news', 'India TV', 'IndiaTV.in'],
       ['news', 'Zee News', 'ZeeNews.in'],
-      ['news', 'DD News', 'DDNews.in'],
       ['news', 'Times Now Navbharat', 'TimesNowNavbharat.in'],
       ['news', 'Hindi Khabar', 'HindiKhabar.in'],
       ['news', 'India Today', 'IndiaToday.in'],
@@ -353,6 +350,8 @@ const ONCE = [
     for (const [kind, name, page] of links) {
       await db.updateMany('live_links', { kind, name, $or: [{ url: null }, { url: { $exists: false } }] }, { $set: { url: `https://freetv.studio/channel/${page}` } })
     }
+    // DD News plays best from its official YouTube live stream. E24 and Zee Telugu had no free stream that played on a phone.
+    await db.updateMany('live_links', { kind: 'news', name: 'DD News' }, { $set: { url: 'https://www.youtube.com/@DDNews/live' } })
     // The example channels from the demo data don't play.
     await db.updateMany('live_links', { kind: { $in: ['tv', 'news'] }, name: /^Demo / }, { $set: { is_active: false } })
   }],
