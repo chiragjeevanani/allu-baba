@@ -66,7 +66,7 @@ export default function AppProvider({ children }) {
     setLanguage,
     t,
     settings: bootstrap?.settings ?? {},
-    languages: bootstrap?.languages ?? [{ code: 'te', native_name: 'తెలుగు' }, { code: 'en', native_name: 'English' }, { code: 'hi', native_name: 'हिन्दी' }],
+    languages: bootstrap?.languages ?? [{ code: 'en', native_name: 'English' }, { code: 'te', native_name: 'తెలుగు' }, { code: 'hi', native_name: 'हिन्दी' }],
     banners: bootstrap?.banners ?? [],
     /** Picks the Telugu value of a field when there is one, such as title or title_te. */
     pick: (item, field) => (language !== 'en' && item?.[`${field}_${language}`]) || item?.[field] || '',

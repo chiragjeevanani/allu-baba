@@ -1,6 +1,6 @@
 import { useNavigation, useRoute } from '@react-navigation/native';
 import React, { useState } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { Image, ScrollView, StyleSheet, View } from 'react-native';
 import PagedList from '../components/PagedList';
 import PostCard from '../components/PostCard';
 import { Pressy, Wiggle } from '../components/motion';
@@ -31,6 +31,7 @@ import {
 } from '../hooks';
 import { api } from '../lib/api';
 import { openLink } from '../lib/links';
+import { youtubeId, youtubeThumb } from '../lib/video';
 import { colors, posterColors } from '../theme';
 import { useDelayed } from './FeedScreens';
 
@@ -299,10 +300,14 @@ export function TicketsScreen() {
   );
 }
 
+/** The film languages members can filter movies by. */
+const MOVIE_LANGUAGES = ['te', 'hi', 'ta', 'ml', 'kn', 'en'];
+
 export function MoviesScreen() {
   const { t } = useApp();
   const [text, setText] = useState('');
   const [status, setStatus] = useState('');
+  const [movieLanguage, setMovieLanguage] = useState('');
   const statuses = [
     'in_cinemas',
     'upcoming',
@@ -312,7 +317,7 @@ export function MoviesScreen() {
   ];
   return (
     <PagedList
-      result={usePaged('/movies', { q: useDelayed(text.trim()), status })}
+      result={usePaged('/movies', { q: useDelayed(text.trim()), status, language: movieLanguage })}
       empty={t('movies.empty')}
       header={
         <SearchHeader
@@ -320,6 +325,13 @@ export function MoviesScreen() {
           setText={setText}
           placeholder={t('movies.search')}
         >
+          <Choices
+            scroll
+            optional
+            options={MOVIE_LANGUAGES.map(id => ({ id, name: t(`movies.lang.${id}`) }))}
+            value={movieLanguage}
+            onChange={setMovieLanguage}
+          />
           <Choices
             scroll
             optional
@@ -922,8 +934,10 @@ const LIVE = {
 
 /** YouTube shortcuts, then the free live TV, OTT and FM links the client supplies. Everything opens outside the app. */
 export function WatchScreen() {
-  const { t, pick } = useApp();
-  const shortcuts = useGet('/youtube/shortcuts');
+  const { t, pick, language } = useApp();
+  const navigation = useNavigation();
+  const shortcuts = useGet(`/youtube/shortcuts?language=${language}`);
+  const videos = (useGet(`/youtube/videos?limit=10&language=${language === 'hi' ? 'hi' : 'te'}`).data?.items ?? []).filter(v => youtubeId(v.url));
   const live = useGet('/live-links').data?.items ?? [];
   return (
     <Page result={shortcuts}>
@@ -953,6 +967,29 @@ export function WatchScreen() {
               );
             })}
           </View>
+        </Section>
+      )}
+      {videos.length > 0 && (
+        <Section title={t('watch.videos')}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.videoRow}>
+            {videos.map(video => (
+              <Pressy
+                key={video.id}
+                accessibilityRole="button"
+                accessibilityLabel={`${t('player.play')}: ${video.title}`}
+                onPress={() => navigation.navigate('Player', { id: youtubeId(video.url), title: video.title })}
+                style={s.videoCard}
+              >
+                <Image source={{ uri: youtubeThumb(youtubeId(video.url)) }} style={s.videoThumb} />
+                <View style={s.videoPlay}>
+                  <Icon name="play" size={18} color="#fff" />
+                </View>
+                <Txt kind="small" color={colors.cream} numberOfLines={2} style={s.videoTitle}>
+                  {video.title}
+                </Txt>
+              </Pressy>
+            ))}
+          </ScrollView>
         </Section>
       )}
       {Object.entries(LIVE).map(([kind, [title, icon]]) => {
@@ -1072,4 +1109,19 @@ const s = StyleSheet.create({
     borderBottomColor: colors.line,
   },
   off: { opacity: 0.6 },
+  videoRow: { gap: 10 },
+  videoCard: { width: 200, gap: 6 },
+  videoThumb: { width: 200, height: 112, borderRadius: 12, backgroundColor: '#000' },
+  videoPlay: {
+    position: 'absolute',
+    top: 38,
+    left: 78,
+    width: 44,
+    height: 32,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FF0000',
+  },
+  videoTitle: { fontWeight: '600' },
 });

@@ -24,7 +24,7 @@ const future = (days) => new Date(Date.now() + days * 86_400_000).toISOString().
 describe('Clubs by category', () => {
   test('each category has its own club, its top stars and popular groups, and counts who is online', async () => {
     const categories = (await guest.get('/club-categories', 200)).body.items
-    assert.deepEqual(categories.map((c) => c.name), ['Hero', 'Heroine', 'Director', 'Music Director', 'Singer', 'Dancer', 'Producer', 'Comedian', 'Villain', 'Movie Lovers'])
+    assert.deepEqual(categories.map((c) => c.name), ['Hero', 'Heroine', 'Influencer', 'Director', 'Music Director', 'Singer', 'Dancer', 'Producer', 'Comedian', 'Villain', 'YouTuber', 'Movie Lovers'])
     assert.ok(categories.every((c) => c.club_id))
     const hero = categories[0]
     // An official club for a hero shows under Top.

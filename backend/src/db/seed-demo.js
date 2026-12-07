@@ -241,7 +241,7 @@ async function seedRedesign() {
     return media.id
   }
   const designation = async (key) => (await db.one('designations', { key }))?.id ?? null
-  await db.update('user_profiles', { user_id: asha }, { $set: { designation_id: await designation('fan_area_president') } })
+  await db.update('user_profiles', { user_id: asha }, { $set: { designation_id: await designation('vip_hard_core_verified_fan') } })
   await db.update('user_profiles', { user_id: kiran }, { $set: { designation_id: await designation('fan') } })
 
   // Two more directors, for "Fav Star Director" when signing up.
@@ -252,7 +252,7 @@ async function seedRedesign() {
   // Banners at the top of Home. Admins change these in Settings, Banners.
   const banners = [['Godavari Storm in cinemas now', 'గోదావరి తుఫాన్ ఇప్పుడు థియేటర్లలో', 'storm'], ['First Day First Show', 'ఫస్ట్ డే ఫస్ట్ షో', 'crowd'], ['Meet the stars', 'తారలను కలవండి', 'actor']]
   for (const [i, [title, titleTe, picture]] of banners.entries()) {
-    await db.insert('banners', { title, title_te: titleTe, link_url: null, media_id: await image(admin, 'catalogue', picture), starts_at: null, ends_at: null, is_active: true, sort_order: i + 1 })
+    await db.insert('banners', { title, title_te: titleTe, link_url: null, media_id: await image(admin.id, 'catalogue', picture), starts_at: null, ends_at: null, is_active: true, sort_order: i + 1 })
   }
 
   // A photo post, so Home shows how pictures look.
@@ -271,7 +271,42 @@ async function seedRedesign() {
   console.log('Demo data for the redesign added.')
 }
 
+/** Demo pictures for the places the client asked admins to control on 7 Dec 2026: login, Book Tickets and Fan Clubs. */
+async function seedUiNotes() {
+  const admin = await db.one('users', { phone: '+919000000001' })
+  if (!admin || await db.exists('app_settings', { key: 'demo_ui_notes_seeded_3' })) return
+  const image = async (name) => {
+    const media = await saveUpload(admin.id, 'catalogue', await art(name))
+    await db.update('media_assets', { id: media.id }, { $set: { status: 'attached' } })
+    return media.id
+  }
+  const pictures = [
+    ['login', 'Welcome to ALLU BABA', 'ALLU BABAకి స్వాగతం', 'crowd'], ['login', 'Celebrate your stars', 'మీ స్టార్‌లను సెలబ్రేట్ చేయండి', 'projector'],
+    ['tickets', 'Godavari Storm in cinemas now', 'గోదావరి తుఫాన్ ఇప్పుడు థియేటర్లలో', 'storm'], ['tickets', 'Book the first day first show', 'ఫస్ట్ డే ఫస్ట్ షో బుక్ చేయండి', 'camera'],
+    ['clubs', 'Join your star’s fan club', 'మీ స్టార్ ఫ్యాన్ క్లబ్‌లో చేరండి', 'actor'], ['clubs', 'Start a group for your area', 'మీ ఏరియా కోసం గ్రూప్ ప్రారంభించండి', 'director'],
+  ]
+  for (const [i, [placement, title, titleTe, picture]] of pictures.entries()) {
+    if (await db.exists('banners', { placement, title })) continue
+    await db.insert('banners', { placement, title, title_te: titleTe, link_url: null, media_id: await image(picture), starts_at: null, ends_at: null, is_active: true, sort_order: i + 1 })
+  }
+  // Every main group and every club gets a picture, as the client asked. Admins replace these in the admin panel.
+  const pictureFor = { hero: 'actor', heroine: 'crowd', influencer: 'camera', director: 'director', music_director: 'projector', singer: 'crowd',
+    dancer: 'crowd', producer: 'camera', comedian: 'actor', villain: 'storm', youtuber: 'camera', movie_lovers: 'projector' }
+  const uploaded = {}
+  const once = async (name) => (uploaded[name] ??= await image(name))
+  for (const category of await db.find('club_categories', { banner_media_id: null })) {
+    await db.update('club_categories', { id: category.id }, { $set: { banner_media_id: await once(pictureFor[category.key] ?? 'projector') } })
+  }
+  const names = Object.values(pictureFor)
+  for (const [i, club] of (await db.find('fan_clubs', { cover_media_id: null, celebrity_id: null })).entries()) {
+    await db.update('fan_clubs', { id: club.id }, { $set: { cover_media_id: await once(names[i % names.length]) } })
+  }
+  await db.insert('app_settings', { key: 'demo_ui_notes_seeded_3', value: true, description: 'Demo pictures for the login screen and Book Tickets have been added', is_public: false })
+  console.log('Demo pictures for login, Book Tickets and Fan Clubs added.')
+}
+
 await seed()
 await seedRedesign()
+await seedUiNotes()
 await close()
 process.exit(0)

@@ -379,13 +379,16 @@ export function ClubScreen() {
 }
 
 export function CreateClubScreen() {
-  const { t } = useApp();
+  const { t, pick } = useApp();
   const navigation = useNavigation();
+  // Groups started from a main group's page (such as Hero) start in that group.
+  const categoryId = useRoute().params?.categoryId ?? '';
+  const categories = useGet('/club-categories').data?.items ?? [];
   const [form, setForm] = useState({
     name: '',
     description: '',
     rules: '',
-    category: 'celebrity',
+    category_id: categoryId,
     visibility: 'public',
   });
   const [cover, setCover] = useState(null);
@@ -408,6 +411,8 @@ export function CreateClubScreen() {
     () =>
       api.post('/fan-clubs', {
         ...form,
+        // Groups under a main group with stars (Hero, Director…) are star clubs; the rest are topic clubs.
+        category: categories.find(c => c.id === form.category_id)?.profession ? 'celebrity' : 'topic',
         ...(cover && { cover_media_id: cover.id }),
       }),
     {
@@ -445,10 +450,10 @@ export function CreateClubScreen() {
         hint={t('common.optional')}
       />
       <Choices
-        label={t('club.category')}
-        options={choices(['celebrity', 'film', 'topic'])}
-        value={form.category}
-        onChange={set('category')}
+        label={t('club.mainGroup')}
+        options={categories.map(c => ({ id: c.id, name: pick(c, 'name') }))}
+        value={form.category_id}
+        onChange={set('category_id')}
       />
       <Choices
         label={t('club.privacy')}
@@ -459,6 +464,9 @@ export function CreateClubScreen() {
       {cover && (
         <Image source={{ uri: cover.url }} style={s.cover} accessible={false} />
       )}
+      <Txt kind="small" color={colors.muted}>
+        {t('club.coverNeeded')}
+      </Txt>
       <Button
         kind="secondary"
         icon="image"
@@ -471,6 +479,8 @@ export function CreateClubScreen() {
         busy={create.isPending}
         disabled={
           upload.isPending ||
+          !cover ||
+          !form.category_id ||
           form.name.trim().length < 3 ||
           form.description.trim().length < 10
         }

@@ -131,8 +131,10 @@ function ChoiceSheet({ title, options, value, onChange, onClose, onLocked }) {
           {title}
         </Txt>
         <ScrollView style={s.sheetList}>
-          {options.map(option => {
+          {options.map((option, index) => {
             const on = many ? value.includes(option.id) : value === option.id;
+            // Options can come in sections, such as the designations for Free, Premium and Super Premium members.
+            const section = option.section && option.section !== options[index - 1]?.section ? option.section : null;
             const press = () => {
               if (option.locked) return onLocked();
               if (!many) {
@@ -142,60 +144,40 @@ function ChoiceSheet({ title, options, value, onChange, onClose, onLocked }) {
               return onChange(on ? value.filter(v => v !== option.id) : [...value, option.id]);
             };
             return (
-              <Pressy
-                key={option.id}
-                accessibilityRole={many ? 'checkbox' : 'radio'}
-                accessibilityState={many ? { checked: on } : { selected: on }}
-                onPress={press}
-                scaleTo={0.98}
-                style={[s.option, on && s.optionOn]}
-              >
-                <Txt color={option.locked ? colors.muted : colors.cream} style={s.flex}>
-                  {option.name}
-                </Txt>
-                {option.locked ? (
-                  <View style={s.planOnly}>
-                    <Icon name="crown" size={14} color={colors.accent} />
-                    <Txt kind="small" color={colors.accent}>
-                      {t('reg.planOnly')}
-                    </Txt>
-                  </View>
-                ) : (
-                  on && <Icon name="check" size={20} color={colors.accent} />
-                )}
-              </Pressy>
+              <React.Fragment key={option.id}>
+                {section ? (
+                  <Txt kind="small" color={colors.accent} style={s.sheetSection}>
+                    {section}
+                  </Txt>
+                ) : null}
+                <Pressy
+                  accessibilityRole={many ? 'checkbox' : 'radio'}
+                  accessibilityState={many ? { checked: on } : { selected: on }}
+                  onPress={press}
+                  scaleTo={0.98}
+                  style={[s.option, on && s.optionOn]}
+                >
+                  <Txt color={option.locked ? colors.muted : colors.cream} style={s.flex}>
+                    {option.name}
+                  </Txt>
+                  {option.locked ? (
+                    <View style={s.planOnly}>
+                      <Icon name="crown" size={14} color={colors.accent} />
+                      <Txt kind="small" color={colors.accent}>
+                        {option.lockedText ?? t('reg.planOnly')}
+                      </Txt>
+                    </View>
+                  ) : (
+                    on && <Icon name="check" size={20} color={colors.accent} />
+                  )}
+                </Pressy>
+              </React.Fragment>
             );
           })}
         </ScrollView>
         {many && <Button title={t('common.save')} onPress={onClose} />}
       </View>
     </Modal>
-  );
-}
-
-/** Small chips that scroll sideways, for favourite directors, movies and genres. */
-function ChipRow({ options, value, onChange }) {
-  return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chips}>
-      {options.map(option => {
-        const on = value.includes(option.id);
-        return (
-          <Pressy
-            key={option.id}
-            accessibilityRole="checkbox"
-            accessibilityState={{ checked: on }}
-            onPress={() => onChange(on ? value.filter(v => v !== option.id) : [...value, option.id])}
-            scaleTo={0.92}
-            style={[s.chip, on && s.chipOn]}
-          >
-            {on && <GoldFill />}
-            <Txt style={s.chipText} color={on ? colors.onAccent : colors.ink} numberOfLines={1}>
-              {option.name}
-            </Txt>
-          </Pressy>
-        );
-      })}
-    </ScrollView>
   );
 }
 
@@ -266,6 +248,8 @@ const YouTube = () => (
   </View>
 );
 
+const PLAN_RANK = { regular: 1, super: 2 };
+
 export function ProfileForm({ mode }) {
   const register = mode === 'register';
   const { t, user, language, setLanguage, languages, setUser, signOut, pick } = useApp();
@@ -279,6 +263,11 @@ export function ProfileForm({ mode }) {
   const genres = useGet('/genres').data?.items ?? [];
   const categories = useGet('/jobs/categories').data?.items ?? [];
   const named = (list, field = 'name') => list.map(item => ({ id: item.id, name: pick(item, field) }));
+  /** The first chosen name and how many more, such as "Action +2". */
+  const summary = (options, chosen) => {
+    const names = options.filter(o => chosen.includes(o.id)).map(o => o.name);
+    return names.length > 1 ? t('reg.chosen', { first: names[0], n: names.length - 1 }) : names[0] ?? t('reg.choose');
+  };
   const ids = list => (list ?? []).map(item => item.id);
   const subscribed = Boolean(user.subscription);
   const [sheet, setSheet] = useState(null);
@@ -367,11 +356,18 @@ export function ProfileForm({ mode }) {
     form.display_name.trim().length >= 2 && form.username.trim().length >= 3 && form.gender && form.fan_of_celebrity_id;
 
   const designation = designations.find(d => d.id === designationId);
-  const designationOptions = designations.map(d => ({
-    id: d.id,
-    name: pick(d, 'name'),
-    locked: d.subscribers_only && !subscribed && d.id !== user.designation_id,
-  }));
+  // Free titles are for everyone, Premium ones need a plan and Super Premium ones the Super plan.
+  const myRank = PLAN_RANK[user.subscription?.key] ?? (subscribed ? 1 : 0);
+  const designationOptions = designations.map(d => {
+    const needs = d.plan ?? (d.subscribers_only ? 'regular' : null);
+    return {
+      id: d.id,
+      name: pick(d, 'name'),
+      section: t(needs === 'super' ? 'reg.tierSuper' : needs ? 'reg.tierPremium' : 'reg.tierFree'),
+      locked: Boolean(needs) && myRank < PLAN_RANK[needs] && d.id !== user.designation_id,
+      lockedText: t(needs === 'super' ? 'reg.superOnly' : 'reg.planOnly'),
+    };
+  });
   const languageName = languages.find(l => l.code === language)?.native_name;
   const jobNames = named(categories).filter(c => form.job_category_ids.includes(c.id)).map(c => c.name);
   // Plans can only be bought after signing up.
@@ -427,40 +423,54 @@ export function ProfileForm({ mode }) {
               </View>
             )}
           </Pressy>
+          {/* Name and phone sit next to the photo, so the space beside it is used. */}
           <View style={s.photoSide}>
-            <Txt kind="small" color={colors.muted}>
-              {t('reg.photoHint')}
-            </Txt>
-            <View style={s.photoButtons}>
-              <Pressy accessibilityRole="button" onPress={() => choosePhoto(true)} style={s.photoButton}>
-                <Icon name="camera" size={17} color={colors.cream} />
-                <Txt kind="small" color={colors.cream} style={s.strong}>
-                  {t('reg.camera')}
+            <View style={s.mini}>
+              <Txt style={s.miniLabel} color={colors.muted}>
+                {t('reg.name')}
+              </Txt>
+              <TextInput
+                value={form.display_name}
+                onChangeText={set('display_name')}
+                maxLength={60}
+                autoComplete="name"
+                placeholder={t('reg.namePlaceholder')}
+                placeholderTextColor={colors.muted}
+                cursorColor={colors.accent}
+                selectionColor={colors.accent}
+                style={s.miniInput}
+                accessibilityLabel={t('reg.name')}
+              />
+            </View>
+            <View style={s.mini}>
+              <Txt style={s.miniLabel} color={colors.muted}>
+                {t('reg.phone')}
+              </Txt>
+              <View style={s.miniValue}>
+                <Txt color={colors.cream} style={s.flex} numberOfLines={1}>
+                  {user.phone?.replace(/^\+91/, '')}
                 </Txt>
-              </Pressy>
-              <Pressy accessibilityRole="button" onPress={() => choosePhoto(false)} style={s.photoButton}>
-                <Icon name="image" size={17} color={colors.cream} />
-                <Txt kind="small" color={colors.cream} style={s.strong}>
-                  {t('reg.gallery')}
-                </Txt>
-              </Pressy>
+                <View accessible accessibilityLabel={t('reg.verified')}>
+                  <Icon name="circle-check" size={18} color={colors.good} />
+                </View>
+              </View>
             </View>
           </View>
         </View>
-
-        <FormRow icon="phone" label={t('reg.phone')}>
-          <View style={s.chosen}>
-            <Txt color={colors.cream} style={s.flex}>
-              {user.phone?.replace(/^\+91/, '')}
+        <View style={s.photoButtons}>
+          <Pressy accessibilityRole="button" onPress={() => choosePhoto(true)} style={s.photoButton}>
+            <Icon name="camera" size={16} color={colors.cream} />
+            <Txt kind="small" color={colors.cream} style={s.strong}>
+              {t('reg.camera')}
             </Txt>
-            <View accessible accessibilityLabel={t('reg.verified')}>
-              <Icon name="circle-check" size={20} color={colors.good} />
-            </View>
-          </View>
-        </FormRow>
-        <FormRow icon="user" label={t('reg.name')}>
-          <RowInput value={form.display_name} onChangeText={set('display_name')} maxLength={60} autoComplete="name" accessibilityLabel={t('reg.name')} />
-        </FormRow>
+          </Pressy>
+          <Pressy accessibilityRole="button" onPress={() => choosePhoto(false)} style={s.photoButton}>
+            <Icon name="image" size={16} color={colors.cream} />
+            <Txt kind="small" color={colors.cream} style={s.strong}>
+              {t('reg.gallery')}
+            </Txt>
+          </Pressy>
+        </View>
         <FormRow icon="star" label={t('reg.displayName')}>
           <RowInput
             value={form.username}
@@ -478,12 +488,24 @@ export function ProfileForm({ mode }) {
         <FormRow icon="map-pin" label={t('reg.city')}>
           <RowInput value={form.city} onChangeText={set('city')} maxLength={80} accessibilityLabel={t('reg.city')} />
         </FormRow>
-        <FormRow icon="map-pin" label={t('reg.showCity')} hint={t('reg.showCityHint')} style={s.toggleRow}>
-          <Toggle label={t('reg.showCity')} value={form.show_city} onChange={set('show_city')} bare />
-        </FormRow>
-        <FormRow icon="lock" label={t('reg.private')} hint={t('reg.privateHint')} style={s.toggleRow}>
-          <Toggle label={t('reg.private')} value={form.is_private} onChange={set('is_private')} bare />
-        </FormRow>
+        {/* Two small switches side by side instead of two tall rows. */}
+        <View style={s.switches}>
+          <View style={s.switchCell}>
+            <Icon name="map-pin" size={17} color={colors.accent} />
+            <Txt kind="small" color={colors.ink} style={s.flex} numberOfLines={2}>
+              {t('reg.showCity')}
+            </Txt>
+            <Toggle label={t('reg.showCity')} value={form.show_city} onChange={set('show_city')} bare />
+          </View>
+          <View style={s.switchLine} />
+          <View style={s.switchCell}>
+            <Icon name="lock" size={17} color={colors.accent} />
+            <Txt kind="small" color={colors.ink} style={s.flex} numberOfLines={2}>
+              {t('reg.private')}
+            </Txt>
+            <Toggle label={t('reg.private')} value={form.is_private} onChange={set('is_private')} bare />
+          </View>
+        </View>
         <FormRow icon="globe" label={t('reg.language')} onPress={() => setSheet('language')}>
           <Chosen text={languageName} />
         </FormRow>
@@ -525,18 +547,24 @@ export function ProfileForm({ mode }) {
         <FormRow badge={<YouTube />} label={t('reg.youtube')}>
           <RowInput value={form.youtube} onChangeText={set('youtube')} autoCapitalize="none" autoCorrect={false} placeholder="@channel" accessibilityLabel={t('reg.youtube')} />
         </FormRow>
-        <FormRow icon="star" label={t('reg.directors')} style={s.chipRow}>
-          <ChipRow options={named(directors)} value={form.director_ids} onChange={set('director_ids')} />
+        <FormRow icon="star" label={t('reg.directors')} onPress={() => setSheet('directors')}>
+          <Chosen text={summary(named(directors), form.director_ids)} />
         </FormRow>
-        <FormRow icon="drama" label={t('reg.genres')} style={s.chipRow}>
-          <ChipRow options={named(genres)} value={form.genre_ids} onChange={set('genre_ids')} />
+        <FormRow icon="drama" label={t('reg.genres')} onPress={() => setSheet('genres')}>
+          <Chosen text={summary(named(genres), form.genre_ids)} />
         </FormRow>
-        <FormRow icon="heart" label={t('reg.interests')}>
-          <RowInput value={form.interests} onChangeText={set('interests')} placeholder={t('reg.interestsHint')} accessibilityLabel={t('reg.interests')} />
+        <FormRow icon="heart" label={t('reg.interestsShort')}>
+          <RowInput
+            value={form.interests}
+            onChangeText={set('interests')}
+            placeholder={t('reg.interestsHint')}
+            numberOfLines={1}
+            accessibilityLabel={t('reg.interests')}
+          />
         </FormRow>
         <FormRow
           icon="bell"
-          label={t('reg.jobs')}
+          label={t('reg.jobsShort')}
           onPress={() => (subscribed ? setSheet('jobs') : Alert.alert(t('reg.planOnly'), t('reg.jobsLocked')))}
         >
           {subscribed ? (
@@ -665,6 +693,24 @@ export function ProfileForm({ mode }) {
           onClose={() => setSheet(null)}
         />
       )}
+      {sheet === 'directors' && (
+        <ChoiceSheet
+          title={t('reg.directors')}
+          options={named(directors)}
+          value={form.director_ids}
+          onChange={set('director_ids')}
+          onClose={() => setSheet(null)}
+        />
+      )}
+      {sheet === 'genres' && (
+        <ChoiceSheet
+          title={t('reg.genres')}
+          options={named(genres)}
+          value={form.genre_ids}
+          onChange={set('genre_ids')}
+          onClose={() => setSheet(null)}
+        />
+      )}
       {sheet === 'jobs' && (
         <ChoiceSheet
           title={t('reg.jobs')}
@@ -689,32 +735,32 @@ const s = StyleSheet.create({
   headerTitle: { flex: 1, textAlign: 'center', fontWeight: '700', fontSize: 20, lineHeight: 28 },
   tagline: { width: 112, textAlign: 'center', fontSize: 14, lineHeight: 17, transform: [{ rotate: '-8deg' }], marginRight: 6 },
   content: { paddingHorizontal: 14, paddingTop: 6, gap: 8 },
-  photoRow: { flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 4 },
+  photoRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   photo: {
-    width: 108,
-    height: 108,
-    borderRadius: 54,
+    width: 96,
+    height: 96,
+    borderRadius: 48,
     borderWidth: 2.5,
     borderColor: colors.accent,
     overflow: 'hidden',
     backgroundColor: colors.surface,
-    boxShadow: glow.strong,
+    boxShadow: glow.soft,
   },
   photoImage: { width: '100%', height: '100%' },
   photoEmpty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 4 },
   photoBusy: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.shade },
-  photoSide: { flex: 1, gap: 10 },
+  photoSide: { flex: 1, gap: 8 },
   photoButtons: { flexDirection: 'row', gap: 8 },
   photoButton: {
     flex: 1,
-    minHeight: 40,
+    minHeight: 36,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: 20,
+    borderRadius: 18,
     backgroundColor: colors.surface,
   },
   row: {
@@ -734,7 +780,6 @@ const s = StyleSheet.create({
   rowValue: { flex: 1, minHeight: 46, justifyContent: 'center' },
   rowInput: { color: colors.cream, fontSize: 15, paddingVertical: 8, minHeight: 44 },
   chosen: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  toggleRow: { paddingVertical: 4 },
   genderRow: { paddingVertical: 6 },
   genders: { flexDirection: 'row', gap: 6 },
   gender: {
@@ -796,19 +841,6 @@ const s = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: '#FF0000',
   },
-  chipRow: { paddingRight: 0 },
-  chips: { gap: 6, paddingRight: 10, alignItems: 'center' },
-  chip: {
-    minHeight: 30,
-    paddingHorizontal: 12,
-    justifyContent: 'center',
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 15,
-    backgroundColor: colors.raised,
-  },
-  chipOn: { borderColor: colors.accentLight, backgroundColor: colors.accent },
   plans: { gap: 8, marginTop: 6 },
   planTitle: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   planRow: { flexDirection: 'row', gap: 8 },
@@ -830,7 +862,6 @@ const s = StyleSheet.create({
   planNote: { fontSize: 11, lineHeight: 14 },
   recommended: { position: 'absolute', top: -9, paddingHorizontal: 8, borderRadius: 8, backgroundColor: colors.accent },
   recommendedText: { fontSize: 10, lineHeight: 16, fontWeight: '800' },
-  chipText: { fontSize: 12, lineHeight: 16, fontWeight: '600' },
   submit: { marginTop: 10, minHeight: 56, borderRadius: 16 },
   agree: { textAlign: 'center' },
   sheetShade: { flex: 1, backgroundColor: colors.shade },
@@ -847,6 +878,28 @@ const s = StyleSheet.create({
   },
   sheetHandle: { alignSelf: 'center', width: 44, height: 5, borderRadius: 3, backgroundColor: colors.border },
   sheetTitle: { marginBottom: 2 },
+  sheetSection: { marginTop: 10, marginBottom: 2, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5 },
+  mini: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  miniLabel: { fontSize: 11, lineHeight: 14 },
+  miniInput: { color: colors.cream, fontSize: 16, paddingVertical: 2, paddingHorizontal: 0, minHeight: 28 },
+  miniValue: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 28 },
+  switches: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  switchCell: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 10, paddingRight: 4, minHeight: 52 },
+  switchLine: { width: 1, alignSelf: 'stretch', backgroundColor: colors.border },
   sheetList: { flexGrow: 0 },
   option: {
     minHeight: 52,

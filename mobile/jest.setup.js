@@ -36,5 +36,6 @@ jest.mock('@react-native-firebase/app', () => ({ getApps: () => [] }));
 jest.mock('@react-native-firebase/messaging', () => ({}));
 jest.mock('react-native-image-picker', () => ({ launchImageLibrary: async () => ({ didCancel: true }) }));
 jest.mock('react-native-video', () => ({ __esModule: true, default: 'Video' }));
+jest.mock('react-native-webview', () => ({ __esModule: true, default: 'WebView', WebView: 'WebView' }));
 jest.mock('react-native-razorpay', () => ({ __esModule: true, default: { open: async () => ({}) } }));
 jest.mock('@react-native-vector-icons/lucide/static', () => ({ Lucide: 'Lucide' }));

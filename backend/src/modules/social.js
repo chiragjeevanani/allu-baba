@@ -12,6 +12,20 @@ const r = api('posts')
 export default r.router
 const HOUR = 3_600_000
 
+/**
+ * The language a post is written in, from its letters: Telugu or Hindi (Devanagari) script, otherwise English.
+ * Home shows posts in the member's own language first.
+ */
+export function languageOf(text) {
+  const te = (text.match(/[\u0C00-\u0C7F]/g) ?? []).length
+  const hi = (text.match(/[\u0900-\u097F]/g) ?? []).length
+  if (!te && !hi) return 'en'
+  return te >= hi ? 'te' : 'hi'
+}
+
+/** Telugu vowel signs are combining marks (\p{M}), so hashtags must allow them. */
+const hashtagsOf = (text) => [...new Set([...text.matchAll(/#([\p{L}\p{M}\p{N}_]{2,50})/gu)].map((m) => m[1].toLowerCase()))].slice(0, 10)
+
 /*
  * The single rule for who can see a post. Feeds, profiles, clubs, search, comments, reactions, saves
  * and media all use it:
@@ -68,7 +82,8 @@ export async function authorsOf(userIds, tx = db) {
 export async function hydratePosts(posts, viewerId, tx = db) {
   if (!posts.length) return []
   const ids = posts.map((p) => p.id)
-  const [authors, clubs, movies, links, reactionCounts, commentCounts, mine, saved, shareCounts, follows] = await Promise.all([
+  const pollIds = posts.filter((p) => p.poll).map((p) => p.id)
+  const [authors, clubs, movies, links, reactionCounts, commentCounts, mine, saved, shareCounts, follows, pollCounts, myVotes] = await Promise.all([
     authorsOf(posts.map((p) => p.author_id), tx),
     byId('fan_clubs', posts.map((p) => p.club_id), tx),
     byId('movies', posts.map((p) => p.movie_id), tx),
@@ -79,7 +94,17 @@ export async function hydratePosts(posts, viewerId, tx = db) {
     viewerId ? tx.find('saved_posts', { post_id: { $in: ids }, user_id: viewerId }) : [],
     tx.aggregate('post_shares', [{ $match: { post_id: { $in: ids } } }, { $group: { _id: '$post_id', n: { $sum: 1 } } }]),
     viewerId ? tx.find('follows', { follower_id: viewerId, followee_id: { $in: posts.map((p) => p.author_id) } }) : [],
+    pollIds.length ? tx.aggregate('poll_votes', [{ $match: { post_id: { $in: pollIds } } }, { $group: { _id: { post: '$post_id', option: '$option_id' }, n: { $sum: 1 } } }]) : [],
+    pollIds.length && viewerId ? tx.find('poll_votes', { post_id: { $in: pollIds }, user_id: viewerId }) : [],
   ])
+  const votes = new Map(pollCounts.map((x) => [`${x._id.post}:${x._id.option}`, x.n]))
+  const myVote = new Map(myVotes.map((x) => [x.post_id, x.option_id]))
+  /** A poll with its vote counts and the viewer's choice. */
+  const pollOf = (p) => {
+    if (!p.poll) return null
+    const options = p.poll.options.map((o) => ({ id: o.id, text: o.text, votes: votes.get(`${p.id}:${o.id}`) ?? 0 }))
+    return { question: p.poll.question ?? '', options, total: options.reduce((sum, o) => sum + o.votes, 0), my_vote: myVote.get(p.id) ?? null }
+  }
   // The three most used reactions on each post, most used first.
   const byType = await tx.aggregate('reactions', [
     { $match: { post_id: { $in: ids } } },
@@ -102,6 +127,7 @@ export async function hydratePosts(posts, viewerId, tx = db) {
     const club = clubs.get(p.club_id)
     return {
       id: p.id, kind: p.kind, body: p.body, link_url: p.link_url ?? null, is_announcement: p.is_announcement, status: p.status, created_at: p.created_at,
+      language: p.language ?? languageOf(p.body ?? ''), edited_at: p.edited_at ?? null, poll: pollOf(p), rating: p.rating ?? null,
       is_mine: p.author_id === viewerId,
       author: authors.has(p.author_id) ? { ...authors.get(p.author_id), follow_status: followOf.get(p.author_id) ?? null } : null,
       club: club ? { id: club.id, name: club.name } : null,
@@ -123,6 +149,16 @@ export async function listPosts(user, query, extra = {}, order = 'latest') {
   const viewerId = user?.id ?? null
   const match = { $and: [await visibleFilter(viewerId), extra] }
   const map = (rows) => hydratePosts(rows, viewerId)
+  // Home sends the member's language: posts written in it count as a day newer, so they come first without hiding the rest.
+  const sameLanguage = query.language ? { $cond: [{ $eq: [{ $ifNull: ['$language', 'en'] }, query.language] }, 24 * HOUR, 0] } : 0
+  if (query.language && order === 'latest') {
+    return paginatePipeline('posts', [
+      { $match: match },
+      { $addFields: { score: { $add: ['$created_at', sameLanguage] } } },
+      { $sort: { score: -1, id: 1 } },
+      { $project: { score: 0 } },
+    ], query, { map })
+  }
   if (order === 'latest' || order === 'announcements') {
     const sort = order === 'announcements' ? { is_announcement: -1, created_at: -1, id: 1 } : { created_at: -1, id: 1 }
     return paginate('posts', match, query, { sort, map })
@@ -134,8 +170,10 @@ export async function listPosts(user, query, extra = {}, order = 'latest') {
       { $lookup: { from: 'comments', localField: 'id', foreignField: 'post_id', as: 'c', pipeline: [{ $match: { status: 'published' } }, { $project: { _id: 1 } }] } },
       { $lookup: { from: 'post_shares', localField: 'id', foreignField: 'post_id', as: 's', pipeline: [{ $project: { _id: 1 } }] } },
       { $addFields: { score: { $add: [{ $size: '$r' }, { $multiply: [2, { $size: '$c' }] }, { $multiply: [3, { $size: '$s' }] }] } } },
-      { $sort: { score: -1, created_at: -1, id: 1 } },
-      { $project: { r: 0, c: 0, s: 0, score: 0 } },
+      // In the member's language first, then by likes, comments and shares.
+      { $addFields: { lang: query.language ? { $cond: [{ $eq: [{ $ifNull: ['$language', 'en'] }, query.language] }, 1, 0] } : 0 } },
+      { $sort: { lang: -1, score: -1, created_at: -1, id: 1 } },
+      { $project: { r: 0, c: 0, s: 0, score: 0, lang: 0 } },
     ], query, { map })
   }
   // For you: recent posts, boosted by people, stars, movies and clubs the viewer follows.
@@ -152,7 +190,7 @@ export async function listPosts(user, query, extra = {}, order = 'latest') {
     {
       $addFields: {
         score: {
-          $add: ['$created_at', boost({ $in: ['$author_id', following] }, 12),
+          $add: ['$created_at', sameLanguage, boost({ $in: ['$author_id', following] }, 12),
             boost({ $or: [{ $in: ['$movie_id', movies] }, { $in: ['$celebrity_id', stars] }] }, 8), boost({ $in: ['$club_id', clubs] }, 8)],
         },
       },
@@ -196,6 +234,7 @@ r.get('/posts', {
   query: pageQuery.extend({
     feed: z.enum(['for_you', 'following', 'latest', 'popular', 'trending']).default('latest'),
     tag: text(50, 0).optional(), q: text(80, 0).optional(), movie_id: id.optional(), celebrity_id: id.optional(), club_id: id.optional(),
+    language: z.enum(['en', 'te', 'hi']).optional(),
   }),
 }, async ({ user, query }) => {
   const extra = { $and: [] }
@@ -247,11 +286,17 @@ r.get('/posts/saved', { summary: 'Posts you saved that you can still see', auth:
 })
 
 r.post('/posts', {
-  summary: 'Create a text, photo, video or link post, optionally in a club', auth: 'contributor', status: 201,
+  summary: 'Create a text, photo, video, link, poll or film review post, optionally in a club', auth: 'contributor', status: 201,
   body: z.object({
     body: text(3000, 0).default(''), link_url: httpsUrl.optional(), media_ids: z.array(id).max(6).default([]),
     club_id: id.optional(), movie_id: id.optional(), celebrity_id: id.optional(), is_announcement: z.boolean().default(false),
-  }).refine((b) => b.body || b.link_url || b.media_ids.length, 'Write something, or add a photo, video or link'),
+    // A poll: a question (or the post text) and two to four answers.
+    poll: z.object({ question: text(200, 0).default(''), options: z.array(text(80)).min(2).max(4) }).optional(),
+    // A film review: the movie and 1 to 5 stars. The post text is the review.
+    rating: z.number().int().min(1).max(5).optional(),
+  }).refine((b) => b.body || b.link_url || b.media_ids.length || b.poll, 'Write something, or add a photo, video, link or poll')
+    .refine((b) => !b.rating || b.movie_id, 'Choose the movie you are reviewing.')
+    .refine((b) => !(b.poll && b.rating), 'A post can be a poll or a review, not both.'),
 }, async ({ user, body }) => {
   const postId = await transaction(async (tx) => {
     if (body.is_announcement && !body.club_id) throw badRequest('Only club posts can be announcements.')
@@ -269,16 +314,18 @@ r.post('/posts', {
     for (const m of body.media_ids) media.push(await attachMedia(tx, user.id, m, 'post'))
     const hasVideo = media.some((m) => m.kind === 'video')
     if (hasVideo && media.length > 1) throw badRequest('Add either one video or up to six photos.')
-    const kind = hasVideo ? 'video' : media.length ? 'photo' : body.link_url ? 'link' : 'text'
-    const status = await initialStatus(tx, `${body.body} ${body.link_url ?? ''}`)
+    if (body.rating && !(await tx.exists('movies', { id: body.movie_id }))) throw notFound('Movie')
+    const kind = body.poll ? 'poll' : body.rating ? 'review' : hasVideo ? 'video' : media.length ? 'photo' : body.link_url ? 'link' : 'text'
+    const poll = body.poll ? { question: body.poll.question, options: body.poll.options.map((text) => ({ id: newId(), text })) } : null
+    const words = `${body.body} ${body.link_url ?? ''} ${poll ? [poll.question, ...poll.options.map((o) => o.text)].join(' ') : ''}`
+    const status = await initialStatus(tx, words)
     const post = await tx.insert('posts', {
       author_id: user.id, club_id: body.club_id ?? null, movie_id: body.movie_id ?? null, celebrity_id: body.celebrity_id ?? null,
       kind, body: body.body, link_url: body.link_url ?? null, is_announcement: body.is_announcement, status, moderation_note: null,
+      language: languageOf(`${body.body} ${poll?.question ?? ''}`), poll, rating: body.rating ?? null, edited_at: null,
     })
     for (const [i, m] of media.entries()) await tx.insert('post_media', { post_id: post.id, media_id: m.id, sort_order: i })
-    // Telugu vowel signs are combining marks (\p{M}), so hashtags must allow them.
-    const tags = [...new Set([...body.body.matchAll(/#([\p{L}\p{M}\p{N}_]{2,50})/gu)].map((m) => m[1].toLowerCase()))].slice(0, 10)
-    for (const tag of tags) await tx.insert('post_hashtags', { post_id: post.id, tag })
+    for (const tag of hashtagsOf(body.body)) await tx.insert('post_hashtags', { post_id: post.id, tag })
     if (status === 'published') await afterPublish(tx, post)
     return post.id
   })
@@ -288,6 +335,44 @@ r.post('/posts', {
 
 r.get('/posts/:id', { summary: 'View one post', params: idParams }, async ({ user, params }) => {
   const [post] = await hydratePosts([await visiblePost(user, params.id)], user?.id ?? null)
+  return post
+})
+
+r.patch('/posts/:id', {
+  summary: 'Edit the text or link of your own post. Edited posts are checked again and marked as edited.', auth: 'contributor', params: idParams,
+  body: z.object({ body: text(3000, 0).optional(), link_url: httpsUrl.nullable().optional(), rating: z.number().int().min(1).max(5).optional() }),
+}, async ({ user, params, body }) => {
+  await transaction(async (tx) => {
+    const row = await tx.one('posts', { id: params.id, author_id: user.id, status: { $in: ['published', 'pending'] } })
+    if (!row) throw notFound('Post')
+    const next = { body: body.body ?? row.body, link_url: body.link_url === undefined ? row.link_url : body.link_url }
+    const hasMedia = await tx.exists('post_media', { post_id: row.id })
+    if (!next.body && !next.link_url && !hasMedia && !row.poll) throw badRequest('Write something, or keep the photo, video or link.')
+    if (body.rating && row.kind !== 'review') throw badRequest('Only film reviews have stars.')
+    const status = row.status === 'pending' ? 'pending' : await initialStatus(tx, `${next.body} ${next.link_url ?? ''}`)
+    const kind = ['photo', 'video', 'poll', 'review'].includes(row.kind) ? row.kind : next.link_url ? 'link' : 'text'
+    await tx.update('posts', { id: row.id }, {
+      $set: { ...next, kind, status, language: languageOf(next.body), ...(body.rating && { rating: body.rating }), edited_at: new Date() },
+    })
+    await tx.removeMany('post_hashtags', { post_id: row.id })
+    for (const tag of hashtagsOf(next.body)) await tx.insert('post_hashtags', { post_id: row.id, tag })
+  })
+  const [post] = await hydratePosts([await db.one('posts', { id: params.id })], user.id)
+  return post
+})
+
+r.put('/posts/:id/vote', {
+  summary: 'Vote in a poll, or change your vote', auth: 'member', params: idParams, body: z.object({ option_id: id }),
+}, async ({ user, params, body }) => {
+  const row = await visiblePost(user, params.id)
+  if (!row.poll || row.status !== 'published') throw badRequest('This post has no poll.')
+  if (!row.poll.options.some((o) => o.id === body.option_id)) throw badRequest('Choose one of the answers.')
+  await db.col('poll_votes').updateOne(
+    { post_id: row.id, user_id: user.id },
+    { $set: { option_id: body.option_id, updated_at: new Date() }, $setOnInsert: { id: newId(), post_id: row.id, user_id: user.id, created_at: new Date() } },
+    { upsert: true },
+  )
+  const [post] = await hydratePosts([row], user.id)
   return post
 })
 

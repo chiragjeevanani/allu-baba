@@ -84,10 +84,10 @@ export const RESOURCES = {
   },
   designations: {
     title: 'Designations', one: 'designation',
-    description: 'What members call themselves when they sign up, such as Fan or Fan Area President. Options marked "Plan only" can only be chosen by members with a plan.',
-    columns: [c('name', 'Name'), c('name_te', 'Telugu name'), c('name_hi', 'Hindi name'), c('subscribers_only', 'Plan only', 'bool'), c('sort_order', 'Position', 'number'), live],
+    description: 'What members call themselves when they sign up. Free titles are open to everyone; Premium titles need the Regular or Super plan; Super Premium titles need the Super plan.',
+    columns: [c('name', 'Name'), c('name_te', 'Telugu name'), c('name_hi', 'Hindi name'), c('plan', 'Needs plan', 'label'), c('sort_order', 'Position', 'number'), live],
     fields: [{ ...name, max: 60 }, { ...nameTe, max: 60 }, { name: 'name_hi', label: 'Name in Hindi', max: 60 },
-      { name: 'subscribers_only', label: 'Only members with a plan can choose this', type: 'checkbox', hint: 'Use this for President and Leader titles.' }, order, active],
+      { name: 'plan', label: 'Who can choose this', type: 'select', nullable: true, options: [{ id: 'regular', name: 'Premium (Regular plan or above)' }, { id: 'super', name: 'Super Premium (Super plan)' }], hint: 'Leave empty for titles every member can choose.' }, order, active],
   },
   'job-categories': { title: 'Job categories', one: 'category', columns: [c('name', 'Name'), c('name_te', 'Telugu name'), live], fields: [name, nameTe, active] },
   'news-sources': {
@@ -97,9 +97,11 @@ export const RESOURCES = {
       { name: 'permission_note', label: 'Permission to use the feed', type: 'textarea', max: 500, hint: 'Needed before you can import headlines.' }, { ...active, label: 'Approved for use' }],
   },
   'youtube-shortcuts': {
-    title: 'YouTube shortcuts', one: 'shortcut', description: 'Large buttons at the top of Watch and listen, such as “Latest trailers”. Each opens YouTube.',
-    columns: [c('title', 'Title'), c('title_te', 'Telugu title'), c('url', 'Link'), c('sort_order', 'Position', 'number'), live],
-    fields: [{ ...title, max: 80 }, { ...titleTe, max: 80 }, link('url', 'YouTube link', { hint: 'A youtube.com or youtu.be link, such as a playlist or search.' }), order, active],
+    title: 'YouTube shortcuts', one: 'shortcut', description: 'The Movie Videos tiles, such as “Trailers & teasers”. Each opens YouTube. Members see the tiles for their language: Telugu tiles for Telugu and English, Hindi tiles for Hindi.',
+    columns: [c('title', 'Title'), c('language', 'Language', 'label'), c('url', 'Link'), c('sort_order', 'Position', 'number'), live],
+    fields: [{ ...title, max: 80 }, { ...titleTe, max: 80 }, { name: 'title_hi', label: 'Title in Hindi', max: 80 },
+      { name: 'language', label: 'Shown to', type: 'select', nullable: true, options: [{ id: 'te', name: 'Telugu and English readers' }, { id: 'hi', name: 'Hindi readers' }], hint: 'Leave empty to show it to everyone.' },
+      link('url', 'YouTube link', { hint: 'A youtube.com or youtu.be link, such as a playlist or search.' }), order, active],
   },
   'live-links': {
     title: 'Live TV, news, radio and websites', one: 'link',
@@ -128,6 +130,20 @@ export const RESOURCES = {
     fields: [title, { name: 'channel_id', label: 'Channel', type: 'remote', source: from('tv-channels'), required: true }, link('url', 'Official link'),
       { name: 'schedule', label: 'Schedule', max: 200, hint: 'For example, “Sundays at 6 PM”.' }, availability, featured, active],
   },
+  'promo-codes': {
+    title: 'Promo codes', one: 'promo code', noDelete: true,
+    description: 'Members type a code when they buy a plan. A code can take a percentage or a fixed amount off, and can also set how long the plan lasts, for example ₹1 for 90 days as a trial. The lowest price is ₹1. Each member can use a code once.',
+    columns: [c('code', 'Code'), c('description', 'What it gives'), c('percent_off', '% off', 'number'), c('amount_off', 'Amount off', 'money'), c('validity_days', 'Days', 'number'),
+      c('plan_key', 'Plan'), c('used', 'Used', 'number'), c('max_uses', 'Limit', 'number'), c('ends_at', 'Ends', 'datetime'), live],
+    fields: [{ name: 'code', label: 'Code', required: true, max: 30, hint: 'Letters and numbers, such as DIWALI50. Members can type it in small letters too.' },
+      { name: 'description', label: 'What it gives', max: 200, hint: 'Shown to the member, such as "50% off your first month".' },
+      { name: 'percent_off', label: 'Percentage off', type: 'number', min: 1, nullable: true, hint: 'Leave empty to use a fixed amount instead.' },
+      { name: 'amount_off', label: 'Amount off (₹)', type: 'rupees', min: 1, nullable: true },
+      { name: 'validity_days', label: 'Plan lasts (days)', type: 'number', min: 1, nullable: true, hint: 'Leave empty to keep the plan’s own validity.' },
+      { name: 'plan_key', label: 'Only for plan', type: 'select', nullable: true, options: [{ id: 'regular', name: 'Regular' }, { id: 'super', name: 'Super' }], hint: 'Leave empty for every plan.' },
+      { name: 'max_uses', label: 'How many members can use it', type: 'number', min: 1, nullable: true, hint: 'Leave empty for no limit.' },
+      { name: 'starts_at', label: 'Starts', type: 'datetime', nullable: true }, { name: 'ends_at', label: 'Ends', type: 'datetime', nullable: true }, active],
+  },
   'subscription-plans': {
     title: 'Plans', one: 'plan', noDelete: true, description: 'Changes apply to new purchases only. Turn a plan off to stop selling it.',
     columns: [c('name', 'Name'), c('price', 'Price', 'money'), c('validity_days', 'Days', 'number'), c('fotd_discount_percent', 'Fan of the Day discount %', 'number'), c('can_hide_club_posts', 'Can hide posts', 'bool'), c('is_active', 'On sale', 'bool')],
@@ -153,10 +169,10 @@ export const RESOURCES = {
     fields: [name, nameTe, { name: 'description', label: 'Description', type: 'textarea', max: 500 }, { name: 'cost', label: 'Cost in AB coins', type: 'number', min: 1, required: true }, { ...active, initial: false }],
   },
   banners: {
-    title: 'Banners', one: 'banner', description: 'Home banners slide by at the top of Home. Login shows up to four. Tickets shows the first one.',
+    title: 'Banners', one: 'banner', description: 'Home banners slide by at the top of Home. Login and Book Tickets slide through their pictures (two or more look best). Fan Clubs shows its pictures at the top of the Clubs tab. App logo replaces the ALLU BABA logo.',
     columns: [c('title', 'Title'), c('placement', 'Where', 'label'), c('starts_at', 'Starts', 'datetime'), c('ends_at', 'Ends', 'datetime'), c('sort_order', 'Position', 'number'), live],
     fields: [{ ...title, max: 120 }, { ...titleTe, max: 120 },
-      { name: 'placement', label: 'Where it shows', type: 'select', required: true, initial: 'home', options: [{ id: 'home', name: 'Home' }, { id: 'login', name: 'Login' }, { id: 'tickets', name: 'Book Tickets' }] }, link('link_url', 'Link', { required: false, nullable: true, hint: 'A full https:// link.' }), { name: 'media_id', label: 'Image', type: 'media', nullable: true },
+      { name: 'placement', label: 'Where it shows', type: 'select', required: true, initial: 'home', options: [{ id: 'home', name: 'Home' }, { id: 'login', name: 'Login (2 or more pictures)' }, { id: 'tickets', name: 'Book Tickets' }, { id: 'clubs', name: 'Fan Clubs' }, { id: 'logo', name: 'App logo (one picture)' }], hint: 'App logo replaces the ALLU BABA logo everywhere. Use a wide picture with a see-through background.' }, link('link_url', 'Link', { required: false, nullable: true, hint: 'A full https:// link.' }), { name: 'media_id', label: 'Image', type: 'media', nullable: true },
       { name: 'starts_at', label: 'Starts', type: 'datetime', nullable: true }, { name: 'ends_at', label: 'Ends', type: 'datetime', nullable: true }, order, { ...active, initial: false }],
   },
   'language-strings': {

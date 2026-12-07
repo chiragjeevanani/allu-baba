@@ -31,13 +31,17 @@ function FanCard() {
     <div className="fan-card">
       <div className="fan-card-title"><span className="wiggle"><Icon name="star" size={13} color="accent" /></span><Txt className="fan-card-label" color="cream" lines={1}>{t('discover.FanOfTheDay')}</Txt></div>
       {fan ? (
-        <Press to={`/u/${fan.user_id}`} className="fan-card-person">
-          <span className="fan-card-ring"><Avatar person={fan} size={34} /></span>
-          <span className="flex">
+        <div className="fan-card-person">
+          {/* The client asked for the photo to open the fan's Instagram. Without one it opens their profile. */}
+          <Press {...(fan.instagram_url ? { href: fan.instagram_url, label: `Instagram, ${fan.display_name}` } : { to: `/u/${fan.user_id}`, label: fan.display_name })} className="fan-card-ring">
+            <Avatar person={fan} size={34} />
+            {fan.instagram_url ? <span className="fan-card-insta"><Icon name="camera" size={9} /></span> : null}
+          </Press>
+          <Press to={`/u/${fan.user_id}`} className="flex fan-card-who">
             <Txt className="fan-card-name" color="cream" lines={1}>{fan.display_name}</Txt>
             {tag ? <Txt className="fan-card-tag" color="muted" lines={1}>{tag}</Txt> : null}
-          </span>
-        </Press>
+          </Press>
+        </div>
       ) : null}
       <Pill on title={fan ? t('home.viewWall') : t('home.bookDay')} to="/fan-of-the-day" className="fan-card-button" />
     </div>
@@ -100,11 +104,37 @@ function Hero({ onMenu }) {
 }
 
 /** Every approved club, biggest first, with Join or Following under each. */
+/**
+ * Moves a sideways list along by itself, one item every few seconds, and back to the start at the end.
+ * It stops while the pointer is over it and for a while after someone scrolls it by hand.
+ */
+function useAutoScroll(count, step) {
+  const ref = useRef(null)
+  useEffect(() => {
+    const box = ref.current
+    if (!box || count < 4 || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return undefined
+    let pausedUntil = 0
+    const pause = () => { pausedUntil = Date.now() + 8000 }
+    const timer = setInterval(() => {
+      if (Date.now() < pausedUntil || box.matches(':hover')) return
+      const max = box.scrollWidth - box.clientWidth
+      if (max <= 0) return
+      box.scrollTo({ left: box.scrollLeft + step > max + 1 ? 0 : Math.min(box.scrollLeft + step, max), behavior: 'smooth' })
+    }, 2800)
+    box.addEventListener('touchstart', pause, { passive: true })
+    box.addEventListener('wheel', pause, { passive: true })
+    return () => { clearInterval(timer); box.removeEventListener('touchstart', pause); box.removeEventListener('wheel', pause) }
+  }, [count, step])
+  return ref
+}
+
+/** Every approved club, biggest first, with Join or Following under each. Moves along by itself. */
 function ClubStrip() {
   const { t, ready } = useApp()
   const memberOnly = useMemberOnly()
   const clubs = useGet('/fan-clubs?limit=15').data?.items ?? []
   const [busy, setBusy] = useState(null)
+  const strip = useAutoScroll(clubs.length, 100)
   const join = useAction((id) => api.put(`/fan-clubs/${id}/membership`), { refresh: ['/fan-clubs', '/posts'], onSuccess: () => setBusy(null) })
   if (!clubs.length) return null
   return (
@@ -114,7 +144,7 @@ function ClubStrip() {
         <Txt kind="label" color="cream" className="flex" as="h2">{t('home.allClubs')}</Txt>
         <Press to="/clubs" className="view-all"><Txt kind="small" color="cream" className="bold">{t('home.viewAll')}</Txt><Icon name="arrow-right" size={16} color="cream" /></Press>
       </div>
-      <div className="club-strip">
+      <div className="club-strip" ref={strip}>
         {clubs.map((club) => {
           const status = ready ? club.membership?.status : null
           return (
@@ -233,7 +263,7 @@ function Menu({ onClose }) {
 }
 
 export function HomePage() {
-  const { t, ready, user, settings } = useApp()
+  const { t, ready, user, settings, language } = useApp()
   const memberOnly = useMemberOnly()
   // Kept in the address, so going back to Home shows the same feed.
   const [params, setParams] = useSearchParams()
@@ -242,7 +272,8 @@ export function HomePage() {
   const feed = FEEDS.some(([id]) => id === chosen) && (chosen !== 'following' || ready) ? chosen : ready ? 'following' : 'latest'
   const tags = useGet('/posts/trending').data?.items ?? []
   const activeTag = feed === 'tags' ? params.get('tag') ?? tags[0]?.tag : null
-  const result = usePaged('/posts', feed === 'tags' ? { feed: 'latest', tag: activeTag ?? '' } : { feed })
+  // Posts in the member's language come first (the client's notes of 7 Dec 2026).
+  const result = usePaged('/posts', feed === 'tags' ? { feed: 'latest', tag: activeTag ?? '', language } : { feed, language })
   const offerPremium = Boolean(settings.subscriptions_enabled) && !(ready && user.subscription)
   const choose = (next) => (next === 'following' && !ready ? memberOnly(() => {}) : setParams({ feed: next }, { replace: true }))
 

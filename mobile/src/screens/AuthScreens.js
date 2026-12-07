@@ -16,7 +16,7 @@ import {
 } from '../components/ui';
 import { useApp } from '../context/AppContext';
 import { useAction, useErrorText, useGet } from '../hooks';
-import { Alert } from '../lib/alert';
+import { isMobile, phoneDigits } from '../lib/phone';
 import { api, verifyOtp } from '../lib/api';
 import { colors, glow, gradients } from '../theme';
 
@@ -115,6 +115,9 @@ export function LoginScreen() {
   const errorText = useErrorText();
   const phoneInput = useRef(null);
   const [phone, setPhone] = useState('');
+  // Create Account uses the same code sign-in: a new number gets a new account, then the registration form.
+  const [creating, setCreating] = useState(false);
+  const phoneOk = isMobile(phone);
   const [code, setCode] = useState('');
   const [challenge, setChallenge] = useState(null);
   const [wait, setWait] = useCountdown();
@@ -158,12 +161,12 @@ export function LoginScreen() {
       <LanguageChoice />
       <GoldCard style={s.card}>
         <Txt kind="label" color={colors.cream}>
-          {t('login.title')}
+          {t(creating ? 'login.createTitle' : 'login.title')}
         </Txt>
         {!challenge ? (
           <>
             <Txt kind="small" color={colors.muted}>
-              {t('login.phone')}
+              {t(creating ? 'auth.phone' : 'login.phone')}
             </Txt>
             <View style={s.phoneRow}>
               <Txt kind="label" color={colors.cream} style={s.prefix}>
@@ -173,26 +176,31 @@ export function LoginScreen() {
               <TextInput
                 ref={phoneInput}
                 value={phone}
-                onChangeText={setPhone}
+                onChangeText={value => setPhone(phoneDigits(value))}
                 keyboardType="phone-pad"
                 autoComplete="tel"
                 placeholder={t('login.placeholder')}
                 placeholderTextColor={colors.muted}
                 cursorColor={colors.accent}
-                maxLength={14}
                 style={s.phoneInput}
                 accessibilityLabel={t('auth.phone')}
               />
             </View>
             <Button
-              title={wait > 0 ? t('auth.resendIn', { n: wait }) : t('login.continue')}
+              title={wait > 0 ? t('auth.resendIn', { n: wait }) : t(creating ? 'login.create' : 'login.continue')}
               busy={send.isPending}
-              disabled={wait > 0 || phone.replace(/\D/g, '').length < 10}
+              disabled={wait > 0 || !phoneOk}
               onPress={sendAgain}
             />
-            <Txt kind="small" color={colors.muted} style={s.center}>
-              {t('login.otpNote')}
-            </Txt>
+            {phone.length === 10 && !phoneOk ? (
+              <Txt kind="small" color={colors.bad} style={s.center}>
+                {t('login.badPhone')}
+              </Txt>
+            ) : (
+              <Txt kind="small" color={colors.muted} style={s.center}>
+                {t(creating ? 'login.createNote' : 'login.otpNote')}
+              </Txt>
+            )}
           </>
         ) : (
           <>
@@ -200,7 +208,7 @@ export function LoginScreen() {
               {t('auth.sent', { phone })}
             </Txt>
             <CodeField value={code} onChange={setCode} autoFocus />
-            <Button title={t('auth.signIn')} busy={verify.isPending} disabled={code.length !== 6} onPress={() => verify.mutate()} />
+            <Button title={t(creating ? 'login.verifyCreate' : 'auth.signIn')} busy={verify.isPending} disabled={code.length !== 6} onPress={() => verify.mutate()} />
             <Row style={s.wrap}>
               <Button
                 kind="secondary"
@@ -230,19 +238,21 @@ export function LoginScreen() {
         </Row>
       </GoldCard>
       <Txt kind="small" color={colors.ink} style={s.center}>
-        {t('login.new')}{' '}
+        {t(creating ? 'login.have' : 'login.new')}{' '}
         <Txt
           kind="small"
           color={colors.accent}
           style={s.bold}
           accessibilityRole="button"
           onPress={() => {
+            setCreating(!creating);
             setChallenge(null);
+            send.reset();
+            verify.reset();
             phoneInput.current?.focus();
-            Alert.alert(t('login.create'), t('login.createHint'));
           }}
         >
-          {t('login.create')}
+          {t(creating ? 'login.signInInstead' : 'login.create')}
         </Txt>
       </Txt>
       <Txt kind="small" color={colors.muted} style={s.center}>

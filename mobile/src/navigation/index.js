@@ -28,6 +28,7 @@ import * as Jobs from '../screens/JobScreens';
 import * as Explore from '../screens/ExploreScreens';
 import * as Me from '../screens/MyProfile';
 import * as Profiles from '../screens/ProfileScreens';
+import { PlayerScreen } from '../screens/PlayerScreen';
 import { colors } from '../theme';
 
 const Stack = createNativeStackNavigator();
@@ -51,6 +52,7 @@ const SCREENS = [
   ['Achievements', Me.AchievementsScreen, 'about.achievements'],
   ['AppliedJobs', Jobs.AppliedJobsScreen, 'about.applied'],
   ['Post', Feed.PostScreen, 'screen.post'],
+  ['Player', PlayerScreen, 'player.title'],
   ['CreatePost', Feed.CreatePostScreen, 'create.title'],
   ['Search', Feed.SearchScreen, 'screen.search'],
   ['Saved', Feed.SavedScreen, 'post.saved'],

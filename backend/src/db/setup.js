@@ -45,6 +45,10 @@ const INDEXES = [
   ['post_media', { post_id: 1 }],
   ['post_hashtags', { post_id: 1, tag: 1 }, { unique: true }],
   ['post_hashtags', { tag: 1 }],
+  ['poll_votes', { post_id: 1, user_id: 1 }, { unique: true }],
+  ['promo_codes', { code: 1 }, { unique: true }],
+  ['subscriptions', { promo_code_id: 1, user_id: 1 }],
+  ['poll_votes', { post_id: 1, option_id: 1 }],
   ['comments', { post_id: 1, created_at: 1 }],
   ['comments', { parent_id: 1 }],
   ['reactions', { user_id: 1, post_id: 1, comment_id: 1 }, { unique: true }],
@@ -131,10 +135,40 @@ const INDEXES = [
 ]
 
 // Reference data, as [collection, unique key fields, rows]. Existing rows are left as they are.
+// From the client's UI notes of 7 Dec 2026.
+const CLUB_CATEGORIES = [
+  ['hero', 'Hero', 'హీరో', 'हीरो', 'actor', 'Celebrate Your Hero'],
+  ['heroine', 'Heroine', 'హీరోయిన్', 'हीरोइन', 'actress', 'Celebrate Our Heroines'],
+  ['influencer', 'Influencer', 'ఇన్‌ఫ్లుయెన్సర్', 'इन्फ्लुएंसर', null, 'Creators We Follow'],
+  ['director', 'Director', 'దర్శకుడు', 'निर्देशक', 'director', 'Directing Greatness'],
+  ['music_director', 'Music Director', 'సంగీత దర్శకుడు', 'संगीत निर्देशक', 'music_director', 'Feel the Music'],
+  ['singer', 'Singer', 'గాయకులు', 'गायक', 'singer', 'Voices We Love'],
+  ['dancer', 'Dancer', 'డ్యాన్సర్', 'डांसर', 'dancer', 'Move to the Beat'],
+  ['producer', 'Producer', 'నిర్మాత', 'निर्माता', 'producer', 'The Makers'],
+  ['comedian', 'Comedian', 'కమెడియన్', 'कॉमेडियन', 'comedian', 'Laugh Out Loud'],
+  ['villain', 'Villain', 'విలన్', 'विलेन', 'villain', 'Love to Hate'],
+  ['youtuber', 'YouTuber', 'యూట్యూబర్', 'यूट्यूबर', null, 'Made for YouTube'],
+  ['movie_lovers', 'Movie Lovers', 'సినిమా ప్రేమికులు', 'मूवी लवर्स', null, 'Live Cinema… Forever'],
+]
+const DESIGNATIONS = [
+  ['fan', 'Fan', 'అభిమాని', 'प्रशंसक', null],
+  ['active_fan', 'Active Fan', 'యాక్టివ్ ఫ్యాన్', 'एक्टिव फ़ैन', null],
+  ['true_fan', 'True Fan', 'ట్రూ ఫ్యాన్', 'ट्रू फ़ैन', null],
+  ['actor', 'Actor', 'నటుడు', 'अभिनेता', null],
+  ['influencer', 'Influencer', 'ఇన్‌ఫ్లుయెన్సర్', 'इन्फ्लुएंसर', null],
+  ['reels_maker', 'Reel Maker', 'రీల్ మేకర్', 'रील मेकर', null],
+  ['hard_core_verified_fan', 'Hard Core Verified Fan', 'హార్డ్ కోర్ వెరిఫైడ్ ఫ్యాన్', 'हार्ड कोर वेरिफ़ाइड फ़ैन', 'regular'],
+  ['verified_influencer', 'Verified Influencer', 'వెరిఫైడ్ ఇన్‌ఫ్లుయెన్సర్', 'वेरिफ़ाइड इन्फ्लुएंसर', 'regular'],
+  ['verified_actor', 'Verified Actor', 'వెరిఫైడ్ నటుడు', 'वेरिफ़ाइड अभिनेता', 'regular'],
+  ['vip_hard_core_verified_fan', 'VIP Hard Core Verified Fan', 'VIP హార్డ్ కోర్ వెరిఫైడ్ ఫ్యాన్', 'VIP हार्ड कोर वेरिफ़ाइड फ़ैन', 'super'],
+  ['vip_verified_influencer', 'VIP Verified Influencer', 'VIP వెరిఫైడ్ ఇన్‌ఫ్లుయెన్సర్', 'VIP वेरिफ़ाइड इन्फ्लुएंसर', 'super'],
+  ['vip_verified_actor', 'VIP Verified Actor', 'VIP వెరిఫైడ్ నటుడు', 'VIP वेरिफ़ाइड अभिनेता', 'super'],
+]
+
 const REFERENCE = [
   ['languages', ['code'], [
-    { code: 'te', name: 'Telugu', native_name: 'తెలుగు', ui_enabled: true, sort_order: 1 },
-    { code: 'en', name: 'English', native_name: 'English', ui_enabled: true, sort_order: 2 },
+    { code: 'en', name: 'English', native_name: 'English', ui_enabled: true, sort_order: 1 },
+    { code: 'te', name: 'Telugu', native_name: 'తెలుగు', ui_enabled: true, sort_order: 2 },
     { code: 'hi', name: 'Hindi', native_name: 'हिन्दी', ui_enabled: true, sort_order: 3 },
     { code: 'ta', name: 'Tamil', native_name: 'தமிழ்', ui_enabled: false, sort_order: 4 },
     { code: 'ml', name: 'Malayalam', native_name: 'മലയാളം', ui_enabled: false, sort_order: 5 },
@@ -171,27 +205,15 @@ const REFERENCE = [
     { key: 'super', name: 'Super', name_te: 'సూపర్', price: 19900, validity_days: 30, sort_order: 2, can_hide_club_posts: true },
   ].map((p) => ({ benefits: [], benefits_te: [], fotd_discount_percent: 0, terms: '', is_active: false, can_post_in_clubs: true, animated_reactions: true, verified_badge: true, ...p }))],
   // Club categories, from the client's Clubs sheet. profession lists that kind of star under "Top" on the category page.
-  ['club_categories', ['key'], [
-    ['hero', 'Hero', 'హీరో', 'हीरो', 'actor', 'Celebrate Your Hero'],
-    ['heroine', 'Heroine', 'హీరోయిన్', 'हीरोइन', 'actress', 'Celebrate Our Heroines'],
-    ['director', 'Director', 'దర్శకుడు', 'निर्देशक', 'director', 'Directing Greatness'],
-    ['music_director', 'Music Director', 'సంగీత దర్శకుడు', 'संगीत निर्देशक', 'music_director', 'Feel the Music'],
-    ['singer', 'Singer', 'గాయకులు', 'गायक', 'singer', 'Voices We Love'],
-    ['dancer', 'Dancer', 'డ్యాన్సర్', 'डांसर', 'dancer', 'Move to the Beat'],
-    ['producer', 'Producer', 'నిర్మాత', 'निर्माता', 'producer', 'The Makers'],
-    ['comedian', 'Comedian', 'కమెడియన్', 'कॉमेडियन', 'comedian', 'Laugh Out Loud'],
-    ['villain', 'Villain', 'విలన్', 'विलेन', 'villain', 'Love to Hate'],
-    ['movie_lovers', 'Movie Lovers', 'సినిమా ప్రేమికులు', 'मूवी लवर्स', null, 'Live Cinema… Forever'],
-  ].map(([key, name, name_te, name_hi, profession, tagline], i) => ({
+  // Club categories (the main groups), from the client's UI notes of 7 Dec 2026. Only admins add these.
+  // profession lists that kind of star under "Top" on the category page.
+  ['club_categories', ['key'], CLUB_CATEGORIES.map(([key, name, name_te, name_hi, profession, tagline], i) => ({
     key, name, name_te, name_hi, profession, tagline, banner_media_id: null, club_id: null, sort_order: i + 1, is_active: true,
   }))],
-  // What members call themselves, chosen when they sign up. Admins can add and remove these. Some are only for members with a plan.
-  ['designations', ['key'], [
-    ['fan', 'Fan', 'అభిమాని', 'प्रशंसक', false], ['fan_area_president', 'Fan Area President', 'ఫ్యాన్ ఏరియా ప్రెసిడెంట్', 'फ़ैन एरिया प्रेसिडेंट', true],
-    ['fan_club_president', 'Fan Club President', 'ఫ్యాన్ క్లబ్ ప్రెసిడెంట్', 'फ़ैन क्लब प्रेसिडेंट', true], ['fan_club_leader', 'Fan Club Leader', 'ఫ్యాన్ క్లబ్ లీడర్', 'फ़ैन क्लब लीडर', true],
-    ['actor', 'Actor', 'నటుడు', 'अभिनेता', false], ['director', 'Director', 'దర్శకుడు', 'निर्देशक', false],
-    ['youtuber', 'YouTuber', 'యూట్యూబర్', 'यूट्यूबर', false], ['reels_maker', 'Reels Maker', 'రీల్స్ మేకర్', 'रील्स मेकर', false],
-  ].map(([key, name, name_te, name_hi, subscribers_only], i) => ({ key, name, name_te, name_hi, subscribers_only, sort_order: i + 1, is_active: true }))],
+  // What members call themselves, chosen when they sign up. plan is the plan needed to choose it (Super includes Regular).
+  ['designations', ['key'], DESIGNATIONS.map(([key, name, name_te, name_hi, plan], i) => ({
+    key, name, name_te, name_hi, plan, subscribers_only: Boolean(plan), sort_order: i + 1, is_active: true,
+  }))],
   ['points_rules', ['key'], [
     { key: 'profile_completed', description: 'Complete your profile', description_te: 'మీ ప్రొఫైల్ పూర్తి చేయండి', daily_limit: 1 },
     { key: 'post_published', description: 'Publish a post', description_te: 'పోస్ట్ ప్రచురించండి', daily_limit: 3 },
@@ -282,6 +304,56 @@ const ONCE = [
     const taglines = { Netflix: 'Movies, Series & Originals', 'Amazon Prime Video': 'Movies, Series & More', JioHotstar: 'Live Sports & Entertainment', ZEE5: 'Movies, Shows & Originals',
       'Sony LIV': 'Live Sports & Entertainment', Aha: 'Telugu Entertainment', 'Sun NXT': 'South Indian Entertainment', ManoramaMAX: 'Malayalam Entertainment' }
     for (const [name, tagline] of Object.entries(taglines)) await db.updateMany('ott_platforms', { name, tagline: { $exists: false } }, { $set: { tagline } })
+  }],
+  ['2026-12-07-youtube-languages', async () => {
+    // The client's notes: YouTube links follow the member's language. The six tiles so far are Telugu; Hindi gets its own.
+    await db.updateMany('youtube_shortcuts', { language: { $exists: false } }, { $set: { language: 'te', title_hi: '' } })
+    const search = (q) => `https://www.youtube.com/results?search_query=${encodeURIComponent(q).replace(/%20/g, '+')}`
+    const hindi = [
+      ['Trailers & teasers', 'ट्रेलर और टीज़र', 'Latest Hindi movie trailers'],
+      ['Star interviews', 'स्टार इंटरव्यू', 'Bollywood star interviews'],
+      ['Behind the scenes', 'बिहाइंड द सीन्स', 'Hindi movie making behind the scenes'],
+      ['Movie songs', 'फ़िल्मी गाने', 'Latest Hindi movie songs'],
+      ['Movie reviews', 'फ़िल्म रिव्यू', 'Latest Hindi movie reviews'],
+      ['Dubbed movies', 'डब फ़िल्में', 'South Indian movies Hindi dubbed full'],
+    ]
+    for (const [i, [title, title_hi, q]] of hindi.entries()) {
+      await db.insertIfNew('youtube_shortcuts', { title, language: 'hi' }, { title, title_te: '', title_hi, url: search(q), language: 'hi', sort_order: i + 1, is_active: true })
+    }
+  }],
+  ['2026-12-07-post-language', async () => {
+    // Home shows posts in the member's language first, so older posts get their language too.
+    const { languageOf } = await import('../modules/social.js')
+    for (const post of await db.find('posts', { language: { $exists: false } }, { projection: { id: 1, body: 1 } })) {
+      await db.update('posts', { id: post.id }, { $set: { language: languageOf(post.body ?? '') } })
+    }
+  }],
+  ['2026-12-07-client-ui-notes', async () => {
+    // The client's UI notes: English first, the 12 main club groups in their order, and designations by plan.
+    for (const [code, sort_order] of [['en', 1], ['te', 2], ['hi', 3]]) await db.updateMany('languages', { code }, { $set: { sort_order } })
+    for (const [i, [key, name, name_te, name_hi, profession, tagline]] of CLUB_CATEGORIES.entries()) {
+      const set = { sort_order: i + 1, updated_at: new Date() }
+      if (!(await db.change('club_categories', { key }, { $set: set }))) {
+        await db.insert('club_categories', { key, name, name_te, name_hi, profession, tagline, banner_media_id: null, club_id: null, is_active: true, ...set })
+      }
+    }
+    // New categories get their own club, like the others.
+    for (const category of await db.find('club_categories', { club_id: null })) {
+      const name = `${category.name} Fans Club`
+      const club = await db.one('fan_clubs', { name_key: name.toLowerCase() }) ?? await db.insert('fan_clubs', {
+        name, name_key: name.toLowerCase(), description: `The home of every ${category.name.toLowerCase()} fan on ALLU BABA.`, rules: 'Be respectful. Celebrate, don’t attack other fans.',
+        category: 'topic', category_id: category.id, celebrity_id: null, movie_id: null, cover_media_id: null, visibility: 'public', status: 'approved',
+        is_official: false, review_reason: null, reviewed_by: null, reviewed_at: new Date(), created_by: null,
+      })
+      await db.update('club_categories', { id: category.id }, { $set: { club_id: club.id } })
+    }
+    const keys = DESIGNATIONS.map(([key]) => key)
+    for (const [i, [key, name, name_te, name_hi, plan]] of DESIGNATIONS.entries()) {
+      const set = { name, name_te, name_hi, plan, subscribers_only: Boolean(plan), sort_order: i + 1, is_active: true, updated_at: new Date() }
+      if (!(await db.change('designations', { key }, { $set: set }))) await db.insert('designations', { key, ...set })
+    }
+    // Older titles (such as Fan Area President) stay on the members who have them, but can't be chosen any more.
+    await db.updateMany('designations', { key: { $nin: keys } }, { $set: { is_active: false } })
   }],
   ['2026-12-03-movie-videos', async () => {
     // The six kinds of movie videos in the client's sheet, each opening a YouTube search. Older demo tiles are renamed in place.

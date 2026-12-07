@@ -585,7 +585,7 @@ describe('AC 15: reports, appeals, roles and audit', () => {
     const boot = (await guest.get('/app/bootstrap', 200)).body
     assert.equal(boot.settings.fotd_cancel_cutoff_hours, 24)
     assert.equal(boot.settings.blocked_words, undefined)
-    assert.deepEqual(boot.languages.map((l) => l.code), ['te', 'en', 'hi'])
+    assert.deepEqual(boot.languages.map((l) => l.code), ['en', 'te', 'hi'])
     assert.equal((await guest.get('/app/legal/terms?language=hi', 200)).body.language, 'en')
   })
   test('anyone can send a takedown request', async () => {

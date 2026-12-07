@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api, query } from '../api/client'
 import { GoldCard, Logo, Pill, Script } from '../components/brand'
+import BannerSlider from '../components/BannerSlider'
 import PagedList from '../components/PagedList'
 import PostCard from '../components/PostCard'
 import { Art, Avatar, Button, Empty, Icon, Loading, MenuItem, Page, Press, Problem, TextTabs, Txt } from '../components/ui'
@@ -34,6 +35,7 @@ export function DiscoverPage() {
     ['tv', 'tv', 'LiveTv', '/live/tv', true], ['radio', 'radio', 'LiveRadio', '/live/fm', true], ['news', 'newspaper', 'LiveNews', '/live/news'],
     ['movienews', 'file-text', 'MovieNews', '/movie-news'], ['videos', 'clapperboard', 'MovieVideos', '/watch'], ['movies', 'film', 'Movies', '/movies'],
     ['ott', 'tv-minimal-play', 'OttPlatforms', '/ott'], ['jobs', 'briefcase-business', 'Jobs', '/jobs'],
+    ['membership', 'crown', 'Membership', '/membership'], ['referral', 'gift', 'Referral', '/points'],
   ]
   return (
     <Page className="page-flush">
@@ -82,18 +84,19 @@ export function LivePage() {
       {groups.map((group) => (
         <section key={group} className="live-group">
           {group ? <Txt kind="heading" as="h2">{group}</Txt> : null}
-          <GoldCard className="live-card">
+          {/* The client's notes: channels in a sideways row for each group. */}
+          <div className="live-strip">
             {items.filter((x) => (x.group || '') === group).map((item) => (
-              <Press key={item.id} href={item.url ?? undefined} disabled={!item.url} className={`live-row${item.url ? '' : ' live-off'}`}>
-                <Logomark item={item} />
-                <span className="flex">
-                  <Txt kind="label" color="cream" lines={1}>{item.name}</Txt>
-                  <Txt kind="small" color="muted" lines={1}>{item.url ? item.description || item.url.replace(/^https:\/\/(www\.)?/, '').split('/')[0] : t('live.noLink')}</Txt>
-                </span>
-                {item.url && <span className="live-badge"><span className="live-dot" />{t('discover.live')}</span>}
+              <Press key={item.id} href={item.url ?? undefined} disabled={!item.url} label={item.url ? item.name : `${item.name}, ${t('live.noLink')}`}
+                className={`live-tile${item.url ? '' : ' live-off'}`}>
+                <Logomark item={item} size={54} />
+                <Txt className="live-name" color="cream" lines={2}>{item.name}</Txt>
+                {item.url
+                  ? <span className="live-badge"><span className="live-dot" />{t('discover.live')}</span>
+                  : <Txt className="live-soon" color="muted" lines={1}>{t('live.soon')}</Txt>}
               </Press>
             ))}
-          </GoldCard>
+          </div>
         </section>
       ))}
     </Page>
@@ -140,25 +143,20 @@ const bookingLink = (movie, city) => {
 
 /** Book Tickets: popular movies, then the booking apps for your city. Booking happens on their own sites. */
 export function BookTicketsPage() {
-  const { t, pick, user, ready, banners } = useApp()
-  const [text, setText] = useState('')
+  const { t, pick, user, ready } = useApp()
   const [city, setCity] = useState(ready && user.city ? user.city : '')
-  const q = useDelayed(text.trim())
   const cities = useGet('/tickets/cities').data?.items ?? []
-  const movies = useGet(`/tickets${query({ limit: 20, q: q || undefined, city: city || undefined })}`)
+  const movies = useGet(`/tickets${query({ limit: 20, city: city || undefined })}`)
   const providers = useGet(`/tickets/providers${query({ city: city || undefined })}`).data?.items ?? []
-  const banner = banners.find((b) => b.placement === 'tickets')
   const allCities = [...new Set([...(user?.city ? [user.city] : []), ...cities])]
   return (
     <Page className="page-flush">
-      <div className="ticket-hero" style={banner?.image_url ? { backgroundImage: `url(${banner.image_url})` } : undefined}>
+      {/* The client's notes: smaller, like Home, with the pictures from the admin panel and no search box. */}
+      <div className="ticket-head">
         <Txt className="ticket-title" color="cream" as="h1">{t('tickets.title')}</Txt>
-        <Txt kind="small" color="cream">{t('tickets.subtitle')}</Txt>
+        <Txt kind="small" color="muted">{t('tickets.subtitle')}</Txt>
       </div>
-      <label className="pill-search">
-        <Icon name="search" size={20} color="muted" />
-        <input value={text} onChange={(e) => setText(e.target.value)} placeholder={t('tickets.search')} aria-label={t('tickets.search')} />
-      </label>
+      <BannerSlider placement="tickets" className="banner-slider-inset" />
       {allCities.length > 0 && (
         <div className="city-row">
           <Pill on={!city} title={t('tickets.allCities')} onClick={() => setCity('')} />
@@ -215,13 +213,14 @@ export function ClubCategoriesPage() {
         <Pill icon="users-round" title={t('club.mine')} to="/clubs/mine" />
         <Pill icon="plus" title={t('club.create')} onClick={() => planOnly(() => navigate('/clubs/new'))} />
       </div>
+      {q.length < 2 && <BannerSlider placement="clubs" className="banner-slider-clubs" />}
     </div>
   )
   if (q.length >= 2) {
     return (
       <PagedList result={found} header={header} empty={t('club.empty')} renderItem={(club) => (
         <Press to={`/clubs/${club.id}`} className="group-row">
-          <Avatar person={{ display_name: club.name, avatar_url: club.photo_url }} size={46} />
+          <Art url={club.photo_url} title={club.name} seed={club.id} bare className="group-art" />
           <span className="flex"><Txt kind="label" color="cream">{club.name}</Txt><Txt kind="small" color="muted">{t(club.member_count === 1 ? 'clubs.member' : 'clubs.members', { n: compact(club.member_count) })}</Txt></span>
           <Icon name="chevron-right" size={18} color="muted" />
         </Press>
@@ -235,11 +234,8 @@ export function ClubCategoriesPage() {
         {(categories.data?.items ?? []).map((c) => (
           <Press key={c.id} to={`/club-categories/${c.id}`} className="category">
             <Art url={c.banner_url} title={pick(c, 'name')} seed={c.key ?? c.id} bare className="category-art" />
-            <span className="flex">
-              <Txt className="category-name" color="cream" lines={2}>{t('clubs.categoryClub', { name: pick(c, 'name') })}</Txt>
-              <Txt className="category-members" color="muted">{t(c.member_count === 1 ? 'clubs.member' : 'clubs.members', { n: compact(c.member_count) })}</Txt>
-            </span>
-            <Icon name="chevron-right" size={16} color="cream" />
+            <Txt className="category-name" color="cream" lines={1}>{pick(c, 'name')}</Txt>
+            <Txt className="category-members" color="muted" lines={1}>{t(c.member_count === 1 ? 'clubs.member' : 'clubs.members', { n: compact(c.member_count) })}</Txt>
           </Press>
         ))}
       </div>
@@ -251,6 +247,8 @@ export function ClubCategoriesPage() {
 export function ClubCategoryPage() {
   const { t, pick, ready } = useApp()
   const memberOnly = useMemberOnly()
+  const planOnly = usePlanOnly('club_creation_requires_subscription')
+  const navigate = useNavigate()
   const { id } = useParams()
   const [tab, setTab] = useState('top')
   const result = useGet(`/club-categories/${id}`)
@@ -281,6 +279,7 @@ export function ClubCategoryPage() {
             ? <Button icon="check" title={t('clubs.joined')} to={`/clubs/${c.club.id}`} />
             : <Button icon="users-round" title={t('clubs.join')} busy={join.isPending} onClick={() => memberOnly(() => join.mutate(c.club.id))} />
         )}
+        <Pill icon="plus" title={t('clubs.startGroup')} onClick={() => planOnly(() => navigate(`/clubs/new?category=${c.id}`))} className="start-group" />
         <TextTabs options={['top', 'groups', 'recent'].map((x) => ({ id: x, name: t(`clubs.${x}`) }))} value={tab} onChange={setTab} />
       </div>
     </div>
@@ -305,7 +304,7 @@ export function ClubCategoryPage() {
         <div>
           {list.map((club) => (
             <Press key={club.id} to={`/clubs/${club.id}`} className="group-row">
-              <Avatar person={{ display_name: club.name, avatar_url: club.photo_url }} size={46} />
+              <Art url={club.photo_url} title={club.name} seed={club.id} bare className="group-art" />
               <span className="flex"><Txt kind="label" color="cream">{club.name}</Txt><Txt kind="small" color="muted">{t(club.member_count === 1 ? 'clubs.member' : 'clubs.members', { n: compact(club.member_count) })}</Txt></span>
               <Icon name="chevron-right" size={18} color="muted" />
             </Press>

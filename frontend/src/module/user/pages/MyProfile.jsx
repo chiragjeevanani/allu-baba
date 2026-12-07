@@ -1,19 +1,19 @@
 import { Alert } from '@app/lib/alert'
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 import { api } from '../api/client'
-import { GoldCard, Logo, Pill, Verified } from '../components/brand'
+import { GoldCard, Pill, Verified } from '../components/brand'
 import PagedList from '../components/PagedList'
 import PostCard from '../components/PostCard'
 import { Art, Avatar, Button, Icon, Page, Press, Spinner, Txt } from '../components/ui'
 import { useApp } from '../context/appContext'
 import { useAction, useFormat, useGet, usePaged } from '../hooks'
-import { compact, shareProfile, shrinkPhoto } from '../utils'
+import { compact, handleOf, shareProfile, shrinkPhoto } from '../utils'
 
 // My Profile and About Me, as the client sent them on 2 Dec 2026. Other members' profiles use the same top part.
 // Matches mobile/src/screens/MyProfile.js, so change both together.
 
-const Instagram = () => <span className="social-mark social-instagram"><Icon name="camera" size={19} /></span>
-const YouTube = () => <span className="social-mark social-youtube"><Icon name="play" size={17} /></span>
+const Instagram = () => <span className="social-mark social-instagram"><Icon name="camera" size={15} /></span>
+const YouTube = () => <span className="social-mark social-youtube"><Icon name="play" size={14} /></span>
 
 function Stat({ icon, value, label, to }) {
   const inner = (
@@ -24,6 +24,48 @@ function Stat({ icon, value, label, to }) {
     </>
   )
   return to ? <Press to={to} className="stat">{inner}</Press> : <div className="stat">{inner}</div>
+}
+
+/** An Instagram or YouTube link that opens the page. On your own profile, a missing one leads to Edit profile. */
+function SocialLink({ kind, url }) {
+  const { t } = useApp()
+  const name = kind === 'instagram' ? 'Instagram' : 'YouTube'
+  const handle = url ? handleOf(url).replace(/^@/, '') : ''
+  return (
+    <Press {...(url ? { href: url, label: `${name} ${handle}` } : { to: '/me/edit', label: t(kind === 'instagram' ? 'me.addInstagram' : 'me.addYouTube') })} className="profile-social-link">
+      {kind === 'instagram' ? <Instagram /> : <YouTube />}
+      <span className="flex">
+        <Txt className="profile-social-name" color="cream" lines={1}>{name}</Txt>
+        <Txt className="profile-social-handle" color={url ? 'accent' : 'muted'} lines={1}>{url ? `@${handle}` : t('me.addLink')}</Txt>
+      </span>
+      <Icon name={url ? 'external-link' : 'plus'} size={16} color="accent" />
+    </Press>
+  )
+}
+
+/** Your plan at a glance, with a link to pay when a payment is due or the plan is about to end. */
+function PlanStatus() {
+  const { t, user, pick } = useApp()
+  const { date } = useFormat()
+  const due = (useGet('/payments?limit=10').data?.items ?? []).find((p) => p.can_pay)
+  const plan = user.subscription
+  const [now] = useState(() => Date.now())
+  const endingSoon = plan && new Date(plan.expires_at) - now < 5 * 86400000
+  const [title, hint, action, to] = due
+    ? [t('me.paymentDue'), t('me.paymentDueHint'), t('payments.pay'), `/payments/${due.id}`]
+    : plan
+      ? [t('me.planActive', { plan: pick(plan, 'name') }), t(endingSoon ? 'me.planEnding' : 'about.validTill', { date: date(plan.expires_at) }), t('about.renew'), '/membership']
+      : [t('about.free'), t('me.freeHint'), t('about.join'), '/membership']
+  return (
+    <Press to={to} className={`profile-plan${due || endingSoon ? ' due' : ''}`}>
+      <Icon name={due ? 'wallet' : 'crown'} size={22} color={due ? 'bad' : 'accent'} />
+      <span className="flex">
+        <Txt kind="label" color="cream" lines={1}>{title}</Txt>
+        <Txt kind="small" color={due || endingSoon ? 'bad' : 'muted'} lines={1}>{hint}</Txt>
+      </span>
+      <span className="profile-plan-action"><Txt className="profile-plan-action-text" color="onAccent">{action}</Txt></span>
+    </Press>
+  )
 }
 
 /** The top of a profile: photo, badge, logo, name, stats, fan clubs and social links. */
@@ -46,39 +88,34 @@ export function ProfileHero({ profile, actions }) {
       {profile.avatar_url ? <img src={profile.avatar_url} alt="" className="profile-back" /> : null}
       <span className="profile-shade" />
       <div className="profile-top">
-        <div className="profile-left">
-          <span className="profile-ring">
-            <Avatar person={profile} size={124} />
-            {mine && (
-              <Press label={t('me.changePhoto')} onClick={() => input.current.click()} className="profile-camera">
-                {upload.isPending ? <Spinner /> : <Icon name="camera" size={20} color="cream" />}
-              </Press>
-            )}
-          </span>
+        <span className="profile-ring">
+          <Avatar person={profile} size={84} />
           {mine && (
-            <input ref={input} type="file" hidden accept="image/*"
-              onChange={(e) => { const [file] = e.target.files; e.target.value = ''; if (file) upload.mutate(file) }} />
+            <Press label={t('me.changePhoto')} onClick={() => input.current.click()} className="profile-camera">
+              {upload.isPending ? <Spinner /> : <Icon name="camera" size={16} color="cream" />}
+            </Press>
           )}
-          <span className="profile-badge">
-            <span className="wiggle"><Icon name="crown" size={18} color="accent" /></span>
-            <Txt className="profile-badge-text" color="accent" lines={2}>{badge}</Txt>
-          </span>
-        </div>
+        </span>
+        {/* On phones the browser asks whether to take a photo or pick one from the gallery. */}
+        {mine && (
+          <input ref={input} type="file" hidden accept="image/*"
+            onChange={(e) => { const [file] = e.target.files; e.target.value = ''; if (file) upload.mutate(file) }} />
+        )}
         <div className="profile-right">
-          <Logo size={30} tagline="Fans • Connect • Celebrate" />
           <div className="profile-name-row">
             <h1 className="profile-name txt">{profile.display_name}</h1>
             {profile.verified && <Verified size={18} label={t('post.verified')} />}
           </div>
           <Txt kind="small" color="muted" lines={1}>@{profile.username}</Txt>
           <div className="profile-place-row">
-            {profile.city ? <span className="profile-place"><Icon name="map-pin" size={15} color="cream" /><Txt kind="small" color="cream" lines={1}>{profile.city}</Txt></span> : null}
-            {mine && user?.status === 'active' && <span className="profile-active"><span className="profile-active-dot" /><Txt kind="small" color="good" className="bold">{t('me.active')}</Txt></span>}
+            <span className="profile-badge"><Icon name="crown" size={13} color="accent" /><Txt className="profile-badge-text" color="accent" lines={1}>{badge}</Txt></span>
+            {profile.city ? <span className="profile-place"><Icon name="map-pin" size={13} color="cream" /><Txt kind="small" color="cream" lines={1}>{profile.city}</Txt></span> : null}
+            {mine && user?.status === 'active' && <span className="profile-active"><span className="profile-active-dot" /><Txt className="profile-active-text" color="good">{t('me.active')}</Txt></span>}
           </div>
         </div>
       </div>
 
-      {profile.bio ? <Txt className="profile-quote" color="cream">“{profile.bio}” ❤️</Txt> : null}
+      {profile.bio ? <Txt className="profile-quote" color="cream" lines={3}>“{profile.bio}”</Txt> : null}
 
       <GoldCard className="profile-stats">
         <Stat icon="square-pen" value={compact(profile.posts)} label={t('profile.posts')} />
@@ -89,10 +126,19 @@ export function ProfileHero({ profile, actions }) {
           : <Stat icon="star" value={clubs.length} label={t('me.clubs')} />}
       </GoldCard>
 
+      {mine && <PlanStatus />}
+
+      {(instagram || youtube || mine) && (
+        <div className="profile-social-row">
+          {instagram ? <SocialLink kind="instagram" url={instagram} /> : mine ? <SocialLink kind="instagram" /> : null}
+          {youtube ? <SocialLink kind="youtube" url={youtube} /> : mine ? <SocialLink kind="youtube" /> : null}
+        </div>
+      )}
+
       {clubs.length > 0 && (
         <GoldCard className="profile-clubs">
           <div className="profile-clubs-head">
-            <Icon name="users-round" size={22} color="accent" />
+            <Icon name="users-round" size={18} color="accent" />
             <Txt kind="label" color="cream" className="flex" as="h2">{t(mine ? 'me.myClubs' : 'me.theirClubs')}</Txt>
             {mine && <Press to="/clubs" className="view-all"><Txt kind="small" color="accent" className="bold">{t('home.viewAll')}</Txt><Icon name="arrow-right" size={16} color="accent" /></Press>}
           </div>
@@ -101,26 +147,10 @@ export function ProfileHero({ profile, actions }) {
               <Press key={club.id} to={`/clubs/${club.id}`} className="profile-club">
                 <Art url={club.photo_url} title={club.name} seed={club.id} bare className="profile-club-art" />
                 <Txt className="profile-club-name" color="cream" lines={2}>{club.name}</Txt>
-                <span className="profile-member"><Txt className="profile-member-text" color="onAccent">{t('me.member')}</Txt><Verified size={14} /></span>
               </Press>
             ))}
           </div>
         </GoldCard>
-      )}
-
-      {(mine || instagram || youtube) && (
-        <div className="profile-social">
-          {(mine || instagram) && (instagram ? <Press href={instagram} label="Instagram"><Instagram /></Press> : <Instagram />)}
-          {(mine || youtube) && (youtube ? <Press href={youtube} label="YouTube"><YouTube /></Press> : <YouTube />)}
-          <span className="profile-social-line" />
-          <Press {...(mine ? { to: '/me/edit' } : { href: instagram ?? youtube })} className="profile-social-text">
-            <span className="flex">
-              <Txt kind="label" color="cream">{t('me.social')}</Txt>
-              <Txt kind="small" color="muted" lines={1}>{t(mine ? 'me.socialHint' : 'me.socialOpen')}</Txt>
-            </span>
-            <Icon name="chevron-right" size={20} color="cream" />
-          </Press>
-        </div>
       )}
       {actions}
     </div>

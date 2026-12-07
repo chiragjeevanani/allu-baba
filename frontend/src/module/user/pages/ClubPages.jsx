@@ -146,13 +146,21 @@ export function ClubPage() {
 }
 
 export function CreateClubPage() {
-  const { t } = useApp()
+  const { t, pick } = useApp()
   const navigate = useNavigate()
-  const [form, setForm] = useState({ name: '', description: '', rules: '', category: 'celebrity', visibility: 'public' })
+  // Groups started from a main group's page (such as Hero) start in that group.
+  const [params] = useSearchParams()
+  const categories = useGet('/club-categories').data?.items ?? []
+  const [form, setForm] = useState({ name: '', description: '', rules: '', category_id: params.get('category') ?? '', visibility: 'public' })
   const [cover, setCover] = useState(null)
   const set = (key) => (value) => setForm((current) => ({ ...current, [key]: value }))
   const upload = useAction(async (file) => api.upload(await shrinkPhoto(file), 'club_cover'), { onSuccess: setCover })
-  const create = useAction(() => api.post('/fan-clubs', { ...form, ...(cover && { cover_media_id: cover.id }) }), {
+  const create = useAction(() => api.post('/fan-clubs', {
+    ...form,
+    // Groups under a main group with stars (Hero, Director…) are star clubs; the rest are topic clubs.
+    category: categories.find((c) => c.id === form.category_id)?.profession ? 'celebrity' : 'topic',
+    ...(cover && { cover_media_id: cover.id }),
+  }), {
     refresh: ['/fan-clubs'],
     onSuccess: (club) => {
       navigate(`/clubs/${club.id}`, { replace: true })
@@ -166,11 +174,12 @@ export function CreateClubPage() {
       <Field label={t('club.name')} value={form.name} onChange={set('name')} maxLength={80} />
       <Field label={t('club.description')} value={form.description} onChange={set('description')} multiline maxLength={1000} hint={t('club.descriptionHint')} />
       <Field label={t('club.rules')} value={form.rules} onChange={set('rules')} multiline maxLength={2000} hint={t('common.optional')} />
-      <Choices label={t('club.category')} options={choices(['celebrity', 'film', 'topic'])} value={form.category} onChange={set('category')} />
+      <Choices label={t('club.mainGroup')} options={categories.map((c) => ({ id: c.id, name: pick(c, 'name') }))} value={form.category_id} onChange={set('category_id')} />
       <Choices label={t('club.privacy')} options={choices(['public', 'private'])} value={form.visibility} onChange={set('visibility')} />
       {cover && <img src={cover.url} alt="" className="cover" />}
+      <Txt kind="small" color="muted">{t('club.coverNeeded')}</Txt>
       <FileButton kind="secondary" icon="image" title={t('club.cover')} busy={upload.isPending} accept="image/jpeg,image/png,image/webp" onFiles={([file]) => upload.mutate(file)} />
-      <Button title={t('club.submit')} busy={create.isPending} disabled={upload.isPending || form.name.trim().length < 3 || form.description.trim().length < 10} onClick={() => create.mutate()} />
+      <Button title={t('club.submit')} busy={create.isPending} disabled={upload.isPending || !cover || !form.category_id || form.name.trim().length < 3 || form.description.trim().length < 10} onClick={() => create.mutate()} />
     </Page>
   )
 }

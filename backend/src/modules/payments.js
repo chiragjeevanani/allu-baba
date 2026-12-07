@@ -322,6 +322,34 @@ async function fotdMembershipDiscount(tx, userId) {
   return null
 }
 
+/**
+ * Checks a promo code for a plan and works out the price. Payments can't be below ₹1, so that is the lowest price.
+ * Throws a clear error when the code can't be used.
+ */
+async function promoFor(tx, code, plan, userId) {
+  const promo = await tx.one('promo_codes', { code: code.trim().toUpperCase(), is_active: true })
+  const now = new Date()
+  if (!promo || (promo.starts_at && promo.starts_at > now) || (promo.ends_at && promo.ends_at <= now)) {
+    throw badRequest('This promo code is not valid.', 'PROMO_INVALID')
+  }
+  if (promo.plan_key && promo.plan_key !== plan.key) throw badRequest('This promo code is for a different plan.', 'PROMO_OTHER_PLAN')
+  const taken = { promo_code_id: promo.id, status: { $ne: 'cancelled' } }
+  if (await tx.exists('subscriptions', { ...taken, user_id: userId })) throw badRequest('You have already used this promo code.', 'PROMO_USED')
+  if (promo.max_uses && await tx.count('subscriptions', taken) >= promo.max_uses) throw badRequest('This promo code has been used up.', 'PROMO_USED_UP')
+  const off = promo.percent_off ? Math.round(plan.price * promo.percent_off / 100) : promo.amount_off ?? 0
+  return { promo, price: Math.max(100, plan.price - off), validity_days: promo.validity_days ?? plan.validity_days }
+}
+
+s.post('/subscriptions/promo', {
+  summary: 'Check a promo code for a plan, and see the price and how long the plan would last', auth: 'member', limit: 'strict',
+  body: z.object({ plan_id: z.uuid(), code: text(30) }),
+}, async ({ user, body }) => {
+  const plan = await db.one('subscription_plans', { id: body.plan_id, is_active: true })
+  if (!plan) throw notFound('Plan')
+  const { promo, price, validity_days } = await promoFor(db, body.code, plan, user.id)
+  return { code: promo.code, description: promo.description ?? '', price, validity_days }
+})
+
 s.get('/subscriptions/plans', { summary: 'Available plans, benefits and terms, with your price if you have a Fan of the Day discount' }, async ({ user }) => {
   const discount = user ? await fotdMembershipDiscount(db, user.id) : null
   return {
@@ -349,20 +377,22 @@ s.get('/subscriptions/me', { summary: 'Your current plan and past plans', auth: 
 
 s.post('/subscriptions', {
   summary: 'Start buying or renewing a plan. It becomes active only after the gateway confirms payment.', auth: 'member', limit: 'strict', status: 201,
-  body: z.object({ plan_id: z.uuid(), idempotency_key: idempotencyKey }),
+  body: z.object({ plan_id: z.uuid(), idempotency_key: idempotencyKey, promo_code: text(30, 0).optional() }),
 }, ({ user, body }) => startPayment(user, body.idempotency_key, 'subscription', async (tx) => {
   if (!(await setting('subscriptions_enabled', tx))) throw new ApiError(503, 'SUBSCRIPTIONS_DISABLED', 'Memberships are not available yet.')
   const plan = await tx.one('subscription_plans', { id: body.plan_id, is_active: true })
   if (!plan) throw notFound('Plan')
   const other = await tx.exists('subscriptions', { user_id: user.id, status: 'active', expires_at: { $gt: new Date() }, plan_id: { $ne: plan.id } })
   if (other) throw conflict('You can change plans once your current one ends.', 'DIFFERENT_PLAN_ACTIVE')
-  const discount = await fotdMembershipDiscount(tx, user.id)
+  // A promo code replaces the Fan of the Day discount, as only one discount applies.
+  const promo = body.promo_code?.trim() ? await promoFor(tx, body.promo_code, plan, user.id) : null
+  const discount = promo ? null : await fotdMembershipDiscount(tx, user.id)
   return {
-    amount: discount ? discounted(plan.price, discount.percent) : plan.price, description: `ALLU BABA ${plan.name} membership`,
+    amount: promo ? promo.price : discount ? discounted(plan.price, discount.percent) : plan.price, description: `ALLU BABA ${plan.name} membership`,
     link: async (t, paymentId) => {
       await t.insert('subscriptions', {
-        user_id: user.id, plan_id: plan.id, payment_id: paymentId, validity_days: plan.validity_days, status: 'pending', starts_at: null, expires_at: null,
-        fotd_discount_booking_id: discount?.booking.id ?? null,
+        user_id: user.id, plan_id: plan.id, payment_id: paymentId, validity_days: promo?.validity_days ?? plan.validity_days, status: 'pending', starts_at: null, expires_at: null,
+        fotd_discount_booking_id: discount?.booking.id ?? null, promo_code_id: promo?.promo.id ?? null,
       })
       if (discount) await t.update('fan_of_day_bookings', { id: discount.booking.id }, { $set: { subscription_discount_payment_id: paymentId } })
     },

@@ -61,6 +61,7 @@ export const SECTIONS = [
     { path: 'refunds', label: 'Refunds', permission: 'payments' },
     { path: 'subscriptions', label: 'Subscriptions', permission: 'payments' },
     { path: 'subscription-plans', label: 'Plans', permission: 'payments', resource: true },
+    { path: 'promo-codes', label: 'Promo codes', permission: 'payments', resource: true },
     { path: 'payment-events', label: 'Gateway events', permission: 'payments' },
   ] },
   { title: 'AB coins and referrals', icon: Coins, items: [

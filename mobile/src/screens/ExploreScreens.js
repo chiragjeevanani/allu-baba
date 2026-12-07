@@ -4,6 +4,7 @@ import { Image, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GoldCard, Logo, Pill, Script } from '../components/brand';
 import { FadeIn, Pressy } from '../components/motion';
+import BannerSlider from '../components/BannerSlider';
 import PagedList from '../components/PagedList';
 import PostCard, { compact } from '../components/PostCard';
 import { Art, Avatar, Button, Empty, Icon, Loading, MenuItem, Page, Problem, TextTabs, Txt } from '../components/ui';
@@ -73,6 +74,8 @@ export function DiscoverScreen() {
     ['movies', 'film', 'Movies', go('Movies')],
     ['ott', 'tv-minimal-play', 'OttPlatforms', go('Ott')],
     ['jobs', 'briefcase-business', 'Jobs', go('Jobs')],
+    ['membership', 'crown', 'Membership', go('Membership')],
+    ['referral', 'gift', 'Referral', go('Points')],
   ];
   return (
     <Page style={s.noPadding}>
@@ -145,38 +148,39 @@ export function LiveScreen() {
       {groups.map(group => (
         <View key={group} style={s.liveGroup}>
           {group ? <Txt kind="heading">{group}</Txt> : null}
-          <GoldCard style={s.liveCard}>
+          {/* The client's notes: channels in a sideways row for each group. */}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.liveRow}>
             {items
               .filter(x => (x.group || '') === group)
-              .map((item, i) => (
+              .map(item => (
                 <Pressy
                   key={item.id}
                   accessibilityRole="link"
+                  accessibilityLabel={item.url ? item.name : `${item.name}, ${t('live.noLink')}`}
                   disabled={!item.url}
                   onPress={() => openLink(item.url, t('error.link'))}
-                  scaleTo={0.98}
-                  style={[s.liveRow, i > 0 && s.rowLine, !item.url && s.dim]}
+                  scaleTo={0.95}
+                  style={[s.liveCard, !item.url && s.dim]}
                 >
-                  <Logomark item={item} />
-                  <View style={s.flex}>
-                    <Txt kind="label" color={colors.cream} numberOfLines={1}>
-                      {item.name}
-                    </Txt>
-                    <Txt kind="small" color={colors.muted} numberOfLines={1}>
-                      {item.url ? item.description || item.url.replace(/^https:\/\/(www\.)?/, '').split('/')[0] : t('live.noLink')}
-                    </Txt>
-                  </View>
-                  {item.url && (
+                  <Logomark item={item} size={54} />
+                  <Txt style={s.liveName} color={colors.cream} numberOfLines={2}>
+                    {item.name}
+                  </Txt>
+                  {item.url ? (
                     <View style={s.liveBadge}>
                       <View style={s.liveDot} />
                       <Txt style={s.liveText} color="#fff">
                         {t('discover.live')}
                       </Txt>
                     </View>
+                  ) : (
+                    <Txt style={s.liveSoon} color={colors.muted} numberOfLines={1}>
+                      {t('live.soon')}
+                    </Txt>
                   )}
                 </Pressy>
               ))}
-          </GoldCard>
+          </ScrollView>
         </View>
       ))}
     </Page>
@@ -245,40 +249,25 @@ const bookingLink = (movie, city) => {
 
 /** Book Tickets: popular movies, then the booking apps for your city. Booking happens on their own sites. */
 export function BookTicketsScreen() {
-  const { t, pick, user, ready, banners } = useApp();
+  const { t, pick, user, ready } = useApp();
   const navigation = useNavigation();
-  const [text, setText] = useState('');
   const [city, setCity] = useState(ready && user.city ? user.city : '');
-  const q = useDelayed(text.trim());
   const cities = useGet('/tickets/cities').data?.items ?? [];
-  const movies = useGet(`/tickets?limit=20${q ? `&q=${encodeURIComponent(q)}` : ''}${city ? `&city=${encodeURIComponent(city)}` : ''}`);
+  const movies = useGet(`/tickets?limit=20${city ? `&city=${encodeURIComponent(city)}` : ''}`);
   const providers = useGet(`/tickets/providers${city ? `?city=${encodeURIComponent(city)}` : ''}`).data?.items ?? [];
-  const banner = banners.find(b => b.placement === 'tickets');
   const allCities = [...new Set([...(user?.city ? [user.city] : []), ...cities])];
   return (
     <Page style={s.noPadding}>
-      <Backdrop uri={banner?.image_url} style={s.ticketHero}>
-        <View style={s.ticketHeroText}>
-          <Txt style={s.ticketTitle} color={colors.cream}>
-            {t('tickets.title')}
-          </Txt>
-          <Txt kind="small" color={colors.cream}>
-            {t('tickets.subtitle')}
-          </Txt>
-        </View>
-      </Backdrop>
-      <View style={s.ticketSearch}>
-        <Icon name="search" size={20} color={colors.muted} />
-        <TextInput
-          value={text}
-          onChangeText={setText}
-          placeholder={t('tickets.search')}
-          placeholderTextColor={colors.muted}
-          cursorColor={colors.accent}
-          style={s.searchInput}
-          accessibilityLabel={t('tickets.search')}
-        />
+      {/* The client's notes: smaller, like Home, with the pictures from the admin panel and no search box. */}
+      <View style={s.ticketHead}>
+        <Txt style={s.ticketTitle} color={colors.cream}>
+          {t('tickets.title')}
+        </Txt>
+        <Txt kind="small" color={colors.muted}>
+          {t('tickets.subtitle')}
+        </Txt>
       </View>
+      <BannerSlider placement="tickets" ratio={0.4} />
       {allCities.length > 0 && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.cityRow}>
           <Pill on={!city} title={t('tickets.allCities')} onPress={() => setCity('')} />
@@ -393,6 +382,7 @@ export function ClubCategoriesScreen() {
         <Pill icon="users-round" title={t('club.mine')} onPress={() => memberOnly(() => navigation.navigate('MyClubs'))} />
         <Pill icon="plus" title={t('club.create')} onPress={() => planOnly(() => navigation.navigate('CreateClub'))} />
       </View>
+      {q.length < 2 && <BannerSlider placement="clubs" ratio={0.36} inset={0} />}
     </View>
   );
   if (q.length >= 2) {
@@ -403,7 +393,7 @@ export function ClubCategoriesScreen() {
         empty={t('club.empty')}
         renderItem={({ item }) => (
           <Pressy accessibilityRole="button" onPress={() => navigation.navigate('Club', { id: item.id })} style={s.groupRow}>
-            <Avatar person={{ display_name: item.name, avatar_url: item.photo_url }} size={46} />
+            <Art url={item.photo_url} title={item.name} seed={item.id} bare style={s.groupArt} />
             <View style={s.flex}>
               <Txt kind="label" color={colors.cream}>
                 {item.name}
@@ -426,15 +416,12 @@ export function ClubCategoriesScreen() {
           <FadeIn key={c.id} index={i} style={s.categoryCell}>
             <Pressy accessibilityRole="button" onPress={() => navigation.navigate('ClubCategory', { id: c.id })} scaleTo={0.96} style={s.category}>
               <Art url={c.banner_url} title={pick(c, 'name')} seed={c.key ?? c.id} bare style={s.categoryArt} />
-              <View style={s.flex}>
-                <Txt style={s.categoryName} color={colors.cream} numberOfLines={2}>
-                  {t('clubs.categoryClub', { name: pick(c, 'name') })}
-                </Txt>
-                <Txt style={s.categoryMembers} color={colors.muted}>
-                  {t(c.member_count === 1 ? 'clubs.member' : 'clubs.members', { n: compact(c.member_count) })}
-                </Txt>
-              </View>
-              <Icon name="chevron-right" size={16} color={colors.cream} />
+              <Txt style={s.categoryName} color={colors.cream} numberOfLines={1}>
+                {pick(c, 'name')}
+              </Txt>
+              <Txt style={s.categoryMembers} color={colors.muted} numberOfLines={1}>
+                {t(c.member_count === 1 ? 'clubs.member' : 'clubs.members', { n: compact(c.member_count) })}
+              </Txt>
             </Pressy>
           </FadeIn>
         ))}
@@ -452,6 +439,7 @@ export function ClubCategoryScreen() {
   const memberOnly = useMemberOnly();
   const { id } = useRoute().params;
   const [tab, setTab] = useState('top');
+  const planOnly = usePlanOnly('club_creation_requires_subscription');
   const result = useGet(`/club-categories/${id}`);
   const posts = usePaged(`/club-categories/${id}/posts`, {}, { enabled: tab === 'recent' });
   const join = useAction(clubId => api.put(`/fan-clubs/${clubId}/membership`), { refresh: [`/club-categories/${id}`, '/fan-clubs'] });
@@ -497,6 +485,7 @@ export function ClubCategoryScreen() {
             onPress={() => (joined ? navigation.navigate('Club', { id: c.club.id }) : memberOnly(() => join.mutate(c.club.id)))}
           />
         )}
+        <Pill icon="plus" title={t('clubs.startGroup')} onPress={() => planOnly(() => navigation.navigate('CreateClub', { categoryId: c.id }))} style={s.startGroup} />
         <TextTabs options={['top', 'groups', 'recent'].map(x => ({ id: x, name: t(`clubs.${x}`) }))} value={tab} onChange={setTab} />
       </View>
     </View>
@@ -529,7 +518,7 @@ export function ClubCategoryScreen() {
         <View style={s.groupList}>
           {list.map(club => (
             <Pressable key={club.id} accessibilityRole="button" onPress={() => navigation.navigate('Club', { id: club.id })} style={s.groupRow}>
-              <Avatar person={{ display_name: club.name, avatar_url: club.photo_url }} size={46} />
+              <Art url={club.photo_url} title={club.name} seed={club.id} bare style={s.groupArt} />
               <View style={s.flex}>
                 <Txt kind="label" color={colors.cream}>
                   {club.name}
@@ -602,27 +591,27 @@ const s = StyleSheet.create({
   more: { marginTop: 18 },
   moreTitle: { paddingHorizontal: 16, paddingBottom: 6 },
   liveGroup: { gap: 8 },
-  liveCard: { overflow: 'hidden' },
-  liveRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, paddingHorizontal: 12, paddingVertical: 8 },
+  liveCard: {
+    width: 108,
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 12,
+    paddingHorizontal: 6,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(245, 184, 58, 0.5)',
+    backgroundColor: colors.surface,
+  },
+  liveRow: { gap: 10, paddingRight: 12 },
+  liveName: { fontSize: 13, lineHeight: 17, fontWeight: '700', textAlign: 'center', minHeight: 34 },
+  liveSoon: { fontSize: 11, lineHeight: 14 },
   rowLine: { borderTopWidth: 1, borderTopColor: colors.line },
   liveBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 10, backgroundColor: '#E81E2A' },
   liveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#fff' },
   site: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, marginBottom: 8 },
   siteNumber: { width: 22, fontSize: 15, fontWeight: '800', textAlign: 'center' },
-  ticketHero: { height: 150, justifyContent: 'center' },
-  ticketHeroText: { paddingHorizontal: 16, gap: 4 },
-  ticketTitle: { fontSize: 30, lineHeight: 38, fontWeight: '800' },
-  ticketSearch: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    margin: 12,
-    paddingHorizontal: 14,
-    borderRadius: 24,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
+  ticketHead: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 10, gap: 2 },
+  ticketTitle: { fontSize: 24, lineHeight: 30, fontWeight: '800' },
   searchInput: { flex: 1, minHeight: 48, color: colors.cream, fontSize: 15 },
   cityRow: { gap: 8, paddingHorizontal: 12, paddingBottom: 6 },
   sectionHead: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: 12, paddingBottom: 8 },
@@ -658,23 +647,24 @@ const s = StyleSheet.create({
     backgroundColor: colors.surface,
   },
   clubActions: { flexDirection: 'row', gap: 8 },
-  categories: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, paddingHorizontal: 12 },
-  categoryCell: { width: '48%', flexGrow: 1 },
+  categories: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 12 },
+  categoryCell: { width: '31%', flexGrow: 1, maxWidth: '33%' },
   category: {
-    flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    padding: 6,
-    paddingRight: 8,
+    gap: 2,
+    paddingBottom: 8,
     borderRadius: 14,
+    overflow: 'hidden',
     borderWidth: 1,
     borderColor: 'rgba(245, 184, 58, 0.5)',
     backgroundColor: colors.surface,
     boxShadow: glow.soft,
   },
-  categoryArt: { width: 54, height: 54, borderRadius: 10 },
-  categoryName: { fontSize: 14, lineHeight: 18, fontWeight: '700' },
+  categoryArt: { width: '100%', aspectRatio: 1.25, marginBottom: 4 },
+  categoryName: { fontSize: 13, lineHeight: 17, fontWeight: '700', paddingHorizontal: 4, textAlign: 'center' },
   categoryMembers: { fontSize: 11, lineHeight: 14 },
+  groupArt: { width: 46, height: 46, borderRadius: 10 },
+  startGroup: { alignSelf: 'flex-start' },
   catHero: { height: 190, justifyContent: 'flex-end' },
   catHeroText: { padding: 16, alignItems: 'flex-end', gap: 2 },
   catBody: { padding: 12, gap: 12 },

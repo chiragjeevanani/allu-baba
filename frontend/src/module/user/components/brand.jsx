@@ -1,9 +1,16 @@
+import { useApp } from '../context/appContext'
 import { Icon, Press, Spinner, Txt } from './ui'
 
 // The black and gold look from the client's designs. Matches mobile/src/components/brand.js.
 
-/** "Allu Baba" in gold script, with a crown, as in the client's designs. */
+/**
+ * "Allu Baba" in gold script, with a crown, as in the client's designs. When an admin uploads a logo
+ * (Banners, "App logo"), that picture is shown instead.
+ */
 export function Logo({ size = 40, tagline }) {
+  const { banners } = useApp()
+  const custom = banners.find((b) => b.placement === 'logo' && b.image_url)
+  if (custom) return <img className="logo-image" src={custom.image_url} alt="Allu Baba" style={{ width: size * 3.4, height: size * (tagline ? 2.6 : 2.2) }} />
   return (
     <div className="logo" role="img" aria-label="Allu Baba">
       <Icon name="crown" size={size * 0.62} color="accent" />

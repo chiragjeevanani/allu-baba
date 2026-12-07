@@ -9,6 +9,10 @@ import { requestOtp, verifyOtp } from './auth.js'
 import { currentSubscription } from './payments.js'
 import { listPosts } from './social.js'
 
+/** Whether a plan (regular or super) is enough for something that needs the plan 'needs'. Super includes Regular. */
+const PLAN_RANK = { regular: 1, super: 2 }
+const planIncludes = (have, needs) => Boolean(have) && (PLAN_RANK[have] ?? 1) >= (PLAN_RANK[needs] ?? 1)
+
 const r = api('users')
 export default r.router
 
@@ -68,8 +72,9 @@ async function saveProfile(tx, userId, body) {
   if (body.designation_id && body.designation_id !== current.designation_id) {
     const designation = await tx.one('designations', { id: body.designation_id, is_active: true })
     if (!designation) throw badRequest('Choose a designation from the list.')
-    if (designation.subscribers_only && !(await currentSubscription(userId, tx))) {
-      throw forbidden('Only members with a plan can choose this designation.', 'SUBSCRIPTION_REQUIRED')
+    const needs = designation.plan ?? (designation.subscribers_only ? 'regular' : null)
+    if (needs && !planIncludes((await currentSubscription(userId, tx))?.key, needs)) {
+      throw forbidden(needs === 'super' ? 'Only Super members can choose this designation.' : 'Only members with a plan can choose this designation.', 'SUBSCRIPTION_REQUIRED')
     }
   }
   const set = Object.fromEntries(Object.keys(profileFields).filter((k) => body[k] !== undefined).map((k) => [k, body[k]]))
@@ -261,9 +266,9 @@ async function visiblePeople(viewerId, match = {}) {
   ]
 }
 
-p.get('/designations', { summary: 'What members can call themselves, such as Fan or Fan Area President. Some need a plan.' }, async () => ({
+p.get('/designations', { summary: 'What members can call themselves, such as Fan or Verified Actor. plan is the plan needed (regular or super; Super includes Regular).' }, async () => ({
   items: (await db.find('designations', { is_active: true }, { sort: { sort_order: 1, name: 1 } }))
-    .map((d) => ({ id: d.id, name: d.name, name_te: d.name_te ?? '', name_hi: d.name_hi ?? '', subscribers_only: Boolean(d.subscribers_only) })),
+    .map((d) => ({ id: d.id, name: d.name, name_te: d.name_te ?? '', name_hi: d.name_hi ?? '', subscribers_only: Boolean(d.plan ?? d.subscribers_only), plan: d.plan ?? (d.subscribers_only ? 'regular' : null) })),
 }))
 
 p.get('/profiles', {

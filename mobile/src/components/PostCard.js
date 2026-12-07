@@ -24,6 +24,7 @@ import { useAction, useFormat, useMemberOnly, useUpdatePost } from '../hooks';
 import { Alert } from '../lib/alert';
 import { api } from '../lib/api';
 import { openLink } from '../lib/links';
+import { isInstagram, translateUrl, youtubeId, youtubeThumb } from '../lib/video';
 import { colors, glow } from '../theme';
 import { Pill, Verified } from './brand';
 import { FadeIn, Pop, PopIn, Pressy } from './motion';
@@ -193,8 +194,112 @@ function Photos({ media }) {
   );
 }
 
+/** A poll: tap an answer to vote. Once you have voted, each answer shows its share of the votes. */
+function Poll({ post }) {
+  const { t } = useApp();
+  const memberOnly = useMemberOnly();
+  const updatePost = useUpdatePost();
+  const vote = useAction(optionId => api.put(`/posts/${post.id}/vote`, { option_id: optionId }), {
+    onSuccess: next => updatePost(post.id, () => ({ poll: next.poll })),
+  });
+  const { poll } = post;
+  const voted = Boolean(poll.my_vote);
+  return (
+    <View style={s.poll}>
+      {poll.question ? (
+        <Txt kind="label" color={colors.cream}>
+          {poll.question}
+        </Txt>
+      ) : null}
+      {poll.options.map(option => {
+        const share = poll.total ? Math.round((option.votes / poll.total) * 100) : 0;
+        const mine = poll.my_vote === option.id;
+        return (
+          <Pressy
+            key={option.id}
+            accessibilityRole="radio"
+            accessibilityState={{ selected: mine }}
+            accessibilityLabel={voted ? `${option.text}, ${share}%` : option.text}
+            disabled={vote.isPending || post.status !== 'published'}
+            onPress={() => memberOnly(() => vote.mutate(option.id))}
+            scaleTo={0.98}
+            style={[s.pollOption, mine && s.pollMine]}
+          >
+            {voted && <View style={[s.pollBar, { width: `${share}%` }]} />}
+            <Txt color={colors.cream} style={s.flex} numberOfLines={2}>
+              {option.text}
+            </Txt>
+            {mine && <Icon name="circle-check" size={16} color={colors.accent} />}
+            {voted && (
+              <Txt kind="small" color={colors.cream} style={s.strong}>
+                {share}%
+              </Txt>
+            )}
+          </Pressy>
+        );
+      })}
+      <Txt kind="small" color={colors.muted}>
+        {t(poll.total === 1 ? 'poll.vote' : 'poll.votes', { n: poll.total })}
+        {voted ? ` · ${t('poll.change')}` : ''}
+      </Txt>
+    </View>
+  );
+}
+
+/** Up to five gold stars for a film review. */
+export function Stars({ value, size = 16 }) {
+  return (
+    <Txt accessibilityLabel={`${value} / 5`} style={[s.stars, { fontSize: size, lineHeight: size * 1.25 }]}>
+      <Txt style={{ fontSize: size }} color={colors.accent}>
+        {'★'.repeat(value)}
+      </Txt>
+      <Txt style={{ fontSize: size }} color={colors.border}>
+        {'★'.repeat(5 - value)}
+      </Txt>
+    </Txt>
+  );
+}
+
+/** A YouTube link plays inside the app; an Instagram link shows as a card that opens Instagram. */
+function LinkPreview({ url }) {
+  const { t } = useApp();
+  const navigation = useNavigation();
+  const video = youtubeId(url);
+  if (video) {
+    return (
+      <Pressy
+        accessibilityRole="button"
+        accessibilityLabel={t('player.play')}
+        onPress={() => navigation.navigate('Player', { id: video })}
+        scaleTo={0.98}
+        style={s.videoLink}
+      >
+        <Image source={{ uri: youtubeThumb(video) }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+        <View style={s.videoPlay}>
+          <Icon name="play" size={26} color="#fff" />
+        </View>
+        <View style={s.videoBrand}>
+          <Txt kind="small" color="#fff" style={s.strong}>
+            YouTube
+          </Txt>
+        </View>
+      </Pressy>
+    );
+  }
+  const insta = isInstagram(url);
+  return (
+    <Pressable accessibilityRole="link" style={[s.link, insta && s.instaLink]} onPress={() => openLink(url, t('error.link'))}>
+      <Icon name={insta ? 'camera' : 'link'} size={18} color={insta ? '#fff' : colors.accent} />
+      <Txt kind="small" color={insta ? '#fff' : colors.accent} numberOfLines={1} style={s.flex}>
+        {insta ? t('post.instagram') : url.replace('https://', '')}
+      </Txt>
+      <Icon name="external-link" size={16} color={insta ? '#fff' : colors.accent} />
+    </Pressable>
+  );
+}
+
 function PostCard({ post, detail, club }) {
-  const { t, pick, user, ready } = useApp();
+  const { t, pick, user, ready, language } = useApp();
   const { ago } = useFormat();
   const navigation = useNavigation();
   const memberOnly = useMemberOnly();
@@ -260,13 +365,15 @@ function PostCard({ post, detail, club }) {
   function openMenu() {
     const cancel = { text: t('common.cancel'), style: 'cancel' };
     if (post.is_mine) {
-      Alert.alert(t('post.delete'), t('post.deleteHint'), [
+      const confirmDelete = () =>
+        Alert.alert(t('post.delete'), t('post.deleteHint'), [
+          cancel,
+          { text: t('common.delete'), style: 'destructive', onPress: () => remove.mutate() },
+        ]);
+      Alert.alert(t('post.options'), undefined, [
         cancel,
-        {
-          text: t('common.delete'),
-          style: 'destructive',
-          onPress: () => remove.mutate(),
-        },
+        { text: t('post.delete'), style: 'destructive', onPress: confirmDelete },
+        { text: t('post.edit'), onPress: () => navigation.navigate('CreatePost', { edit: post }) },
       ]);
       return;
     }
@@ -361,6 +468,7 @@ function PostCard({ post, detail, club }) {
             </Row>
             <Txt kind="small" color={colors.muted} numberOfLines={1}>
               @{author.username} · {ago(post.created_at)}
+              {post.edited_at ? ` · ${t('post.edited')}` : ''}
             </Txt>
             {designation ? (
               <Txt kind="small" color={colors.accent} numberOfLines={1}>
@@ -410,6 +518,15 @@ function PostCard({ post, detail, club }) {
         </Row>
       )}
 
+      {post.kind === 'review' && post.rating ? (
+        <Row style={s.review}>
+          <Icon name="clapperboard" size={16} color={colors.accent} />
+          <Txt kind="small" color={colors.accent} style={s.strong}>
+            {t('post.review')}
+          </Txt>
+          <Stars value={post.rating} />
+        </Row>
+      ) : null}
       {post.body ? (
         <Pressable disabled={detail} onPress={openPost} style={s.body}>
           <Txt
@@ -419,26 +536,22 @@ function PostCard({ post, detail, club }) {
           >
             {highlight(post.body, tag => navigation.navigate('Search', { tag }))}
           </Txt>
+          {/* Posts in another language can be read in the member's own, with Google Translate (free). */}
+          {post.language && post.language !== language ? (
+            <Txt
+              kind="small"
+              color={colors.accent}
+              accessibilityRole="link"
+              onPress={() => openLink(translateUrl(post.body, language), t('error.link'))}
+              style={s.translate}
+            >
+              {t('post.translate')}
+            </Txt>
+          ) : null}
         </Pressable>
       ) : null}
-      {post.link_url && (
-        <Pressable
-          accessibilityRole="link"
-          style={s.link}
-          onPress={() => openLink(post.link_url, t('error.link'))}
-        >
-          <Icon name="link" size={18} color={colors.accent} />
-          <Txt
-            kind="small"
-            color={colors.accent}
-            numberOfLines={1}
-            style={s.flex}
-          >
-            {post.link_url.replace('https://', '')}
-          </Txt>
-          <Icon name="external-link" size={16} color={colors.accent} />
-        </Pressable>
-      )}
+      {post.poll && <Poll post={post} />}
+      {post.link_url && <LinkPreview url={post.link_url} />}
       {post.kind === 'video' && post.media[0] && (
         <PostVideo media={post.media[0]} />
       )}
@@ -630,6 +743,52 @@ const s = StyleSheet.create({
     backgroundColor: colors.accent,
   },
   body: { paddingHorizontal: 16, paddingVertical: 10 },
+  translate: { marginTop: 6, fontWeight: '700' },
+  stars: { letterSpacing: 2 },
+  review: { alignItems: 'center', gap: 6, paddingHorizontal: 16, paddingTop: 8 },
+  poll: { marginHorizontal: 16, marginBottom: 10, gap: 8 },
+  pollOption: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+    overflow: 'hidden',
+  },
+  pollMine: { borderColor: colors.accent },
+  pollBar: { position: 'absolute', left: 0, top: 0, bottom: 0, backgroundColor: colors.accentSoft },
+  videoLink: {
+    marginHorizontal: 12,
+    marginBottom: 10,
+    aspectRatio: 16 / 9,
+    borderRadius: 14,
+    overflow: 'hidden',
+    backgroundColor: '#000',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  videoPlay: {
+    width: 62,
+    height: 44,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FF0000',
+  },
+  videoBrand: {
+    position: 'absolute',
+    left: 10,
+    bottom: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 8,
+    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+  },
+  instaLink: { backgroundColor: '#D62976' },
   bodyText: { fontSize: 17, lineHeight: 26 },
   link: {
     minHeight: 48,

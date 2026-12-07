@@ -76,6 +76,7 @@ const ROUTES = [
   ['/news', <Cinema.NewsPage />, 'discover.News', grid],
   ['/news/:id', <Cinema.NewsItemPage />, 'discover.News'],
   ['/watch', <Cinema.WatchPage />, 'discover.Watch', grid],
+  ['/play/:id', <Cinema.PlayerPage />, 'player.title'],
 
   ['/jobs', <Jobs.JobsPage />, 'discover.Jobs', grid],
   ['/jobs/new', <Jobs.NewJobPage />, 'jobs.submit', member],

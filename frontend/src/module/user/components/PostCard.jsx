@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
 import { useApp } from '../context/appContext'
 import { useAction, useFormat, useGoBack, useMemberOnly, useUpdatePost } from '../hooks'
+import { isInstagram, translateUrl, youtubeId, youtubeThumb } from '@app/lib/video'
 import { ANIMATED, compact, EMOJI, shareText, video } from '../utils'
 import { Pop } from './motion'
 import { Pill, Verified } from './brand'
@@ -67,8 +68,75 @@ function Photos({ media }) {
   )
 }
 
+/** A poll: tap an answer to vote. Once you have voted, each answer shows its share of the votes. */
+function Poll({ post }) {
+  const { t } = useApp()
+  const memberOnly = useMemberOnly()
+  const updatePost = useUpdatePost()
+  const vote = useAction((optionId) => api.put(`/posts/${post.id}/vote`, { option_id: optionId }), {
+    onSuccess: (next) => updatePost(post.id, () => ({ poll: next.poll })),
+  })
+  const { poll } = post
+  const voted = Boolean(poll.my_vote)
+  return (
+    <div className="poll">
+      {poll.question ? <Txt kind="label" color="cream">{poll.question}</Txt> : null}
+      {poll.options.map((option) => {
+        const share = poll.total ? Math.round((option.votes / poll.total) * 100) : 0
+        const mine = poll.my_vote === option.id
+        return (
+          <Press key={option.id} role="radio" aria-checked={mine} label={voted ? `${option.text}, ${share}%` : option.text}
+            disabled={vote.isPending || post.status !== 'published'} onClick={() => memberOnly(() => vote.mutate(option.id))}
+            className={`poll-option${mine ? ' poll-mine' : ''}`}>
+            {voted && <span className="poll-bar" style={{ width: `${share}%` }} />}
+            <Txt color="cream" className="flex" lines={2}>{option.text}</Txt>
+            {mine && <Icon name="circle-check" size={16} color="accent" />}
+            {voted && <Txt kind="small" color="cream" className="bold">{share}%</Txt>}
+          </Press>
+        )
+      })}
+      <Txt kind="small" color="muted">{t(poll.total === 1 ? 'poll.vote' : 'poll.votes', { n: poll.total })}{voted ? ` · ${t('poll.change')}` : ''}</Txt>
+    </div>
+  )
+}
+
+/** Up to five gold stars for a film review. */
+export const Stars = ({ value, size = 16 }) => (
+  <span className="stars" aria-label={`${value} / 5`} style={{ fontSize: size }}>
+    <span className="stars-on">{'★'.repeat(value)}</span><span className="stars-off">{'★'.repeat(5 - value)}</span>
+  </span>
+)
+
+/** A YouTube link plays right in the post; an Instagram link shows as a card that opens Instagram. */
+function LinkPreview({ url }) {
+  const { t } = useApp()
+  const [playing, setPlaying] = useState(false)
+  const id = youtubeId(url)
+  if (id) {
+    return playing ? (
+      <div className="video-link">
+        <iframe src={`https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0`} title="YouTube" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowFullScreen />
+      </div>
+    ) : (
+      <Press label={t('player.play')} onClick={() => setPlaying(true)} className="video-link">
+        <img src={youtubeThumb(id)} alt="" loading="lazy" />
+        <span className="video-play"><Icon name="play" size={26} /></span>
+        <span className="video-brand">YouTube</span>
+      </Press>
+    )
+  }
+  const insta = isInstagram(url)
+  return (
+    <Press href={url} className={`card-link${insta ? ' insta-link' : ''}`}>
+      <Icon name={insta ? 'camera' : 'link'} size={18} color={insta ? undefined : 'accent'} />
+      <Txt kind="small" color={insta ? undefined : 'accent'} lines={1} className="flex">{insta ? t('post.instagram') : url.replace('https://', '')}</Txt>
+      <Icon name="external-link" size={16} color={insta ? undefined : 'accent'} />
+    </Press>
+  )
+}
+
 function PostCard({ post, detail, club }) {
-  const { t, pick, user, ready } = useApp()
+  const { t, pick, user, ready, language } = useApp()
   const { ago } = useFormat()
   const navigate = useNavigate()
   const goBack = useGoBack()
@@ -109,7 +177,12 @@ function PostCard({ post, detail, club }) {
   function openMenu() {
     const cancel = { text: t('common.cancel'), style: 'cancel' }
     if (post.is_mine) {
-      Alert.alert(t('post.delete'), t('post.deleteHint'), [cancel, { text: t('common.delete'), style: 'destructive', onPress: () => remove.mutate() }])
+      const confirmDelete = () => Alert.alert(t('post.delete'), t('post.deleteHint'), [cancel, { text: t('common.delete'), style: 'destructive', onPress: () => remove.mutate() }])
+      Alert.alert(t('post.options'), undefined, [
+        cancel,
+        { text: t('post.delete'), style: 'destructive', onPress: confirmDelete },
+        { text: t('post.edit'), onPress: () => navigate('/create', { state: { edit: post } }) },
+      ])
       return
     }
     const report = { text: t('report.title'), onPress: () => memberOnly(() => navigate(`/report/post/${post.id}`)) }
@@ -153,7 +226,7 @@ function PostCard({ post, detail, club }) {
               <Txt kind="label" color="cream" lines={1} className="shrink">{author.display_name}</Txt>
               {author.verified && <Verified size={16} label={t('post.verified')} />}
             </Row>
-            <Txt kind="small" color="muted" lines={1}>@{author.username} · {ago(post.created_at)}</Txt>
+            <Txt kind="small" color="muted" lines={1}>@{author.username} · {ago(post.created_at)}{post.edited_at ? ` · ${t('post.edited')}` : ''}</Txt>
             {designation ? <Txt kind="small" color="accent" lines={1}>{designation}</Txt> : null}
           </span>
         </Press>
@@ -174,18 +247,20 @@ function PostCard({ post, detail, club }) {
         </Row>
       )}
 
+      {post.kind === 'review' && post.rating ? (
+        <Row className="review-line"><Icon name="clapperboard" size={16} color="accent" /><Txt kind="small" color="accent" className="bold">{t('post.review')}</Txt><Stars value={post.rating} /></Row>
+      ) : null}
       {post.body ? (
         detail
           ? <div className="card-body"><Txt className="body-text">{highlight(post.body, (tag) => navigate(`/search?tag=${encodeURIComponent(tag)}`))}</Txt></div>
           : <Press to={`/posts/${post.id}`} className="card-body"><Txt lines={8} className="body-text">{highlight(post.body, (tag) => navigate(`/search?tag=${encodeURIComponent(tag)}`))}</Txt></Press>
       ) : null}
-      {post.link_url && (
-        <Press href={post.link_url} className="card-link">
-          <Icon name="link" size={18} color="accent" />
-          <Txt kind="small" color="accent" lines={1} className="flex">{post.link_url.replace('https://', '')}</Txt>
-          <Icon name="external-link" size={16} color="accent" />
-        </Press>
-      )}
+      {/* Posts in another language can be read in the member's own, with Google Translate (free). */}
+      {post.body && post.language && post.language !== language ? (
+        <Press href={translateUrl(post.body, language)} className="translate-link"><Txt kind="small" color="accent" className="bold">{t('post.translate')}</Txt></Press>
+      ) : null}
+      {post.poll && <Poll post={post} />}
+      {post.link_url && <LinkPreview url={post.link_url} />}
       {post.kind === 'video' && post.media[0] && <PostVideo media={post.media[0]} />}
       {post.kind === 'photo' && post.media.length > 0 && <Photos media={post.media} />}
       {post.movie && (

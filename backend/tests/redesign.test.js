@@ -41,17 +41,23 @@ describe('Registration', () => {
     assert.deepEqual(me.favourite_celebrities.map((x) => x.name), ['Form Director', 'Signup Star'])
     assert.deepEqual([me.favourite_movies[0].name, me.favourite_genres[0].name], ['Form Movie', 'Comedy'])
   })
-  test('President and Leader designations need a plan, and members can be filtered by designation', async () => {
-    const president = await designation('Fan Area President')
-    assert.equal(president.subscribers_only, true)
-    const user = await member('Would Be President')
-    assert.equal((await user.patch('/users/me', { designation_id: president.id }, 403)).body.error.code, 'SUBSCRIPTION_REQUIRED')
+  test('designations come in Free, Premium and Super Premium, and members can be filtered by designation', async () => {
+    const names = (await guest.get('/designations', 200)).body.items.map((d) => [d.name, d.plan])
+    assert.deepEqual(names.slice(0, 6).map(([, plan]) => plan), [null, null, null, null, null, null])
+    assert.deepEqual(names.filter(([, plan]) => plan === 'super').map(([name]) => name), ['VIP Hard Core Verified Fan', 'VIP Verified Influencer', 'VIP Verified Actor'])
+    const premium = await designation('Verified Actor')
+    const vip = await designation('VIP Verified Actor')
+    assert.deepEqual([premium.plan, premium.subscribers_only, vip.plan], ['regular', true, 'super'])
+    const user = await member('Would Be Verified')
+    assert.equal((await user.patch('/users/me', { designation_id: premium.id }, 403)).body.error.code, 'SUBSCRIPTION_REQUIRED')
     await subscribe(user)
-    assert.equal((await user.patch('/users/me', { designation_id: president.id }, 200)).body.designation.name, 'Fan Area President')
-    const found = (await guest.get(`/profiles?designation_id=${president.id}`, 200)).body.items
-    assert.deepEqual(found.map((x) => [x.id, x.designation.name, x.verified]), [[user.id, 'Fan Area President', true]])
-    const listed = (await admin.get(`/admin/users?designation_id=${president.id}`, 200)).body.items
-    assert.deepEqual(listed.map((x) => [x.id, x.designation]), [[user.id, 'Fan Area President']])
+    assert.equal((await user.patch('/users/me', { designation_id: premium.id }, 200)).body.designation.name, 'Verified Actor')
+    // A Regular plan is not enough for the VIP titles.
+    assert.equal((await user.patch('/users/me', { designation_id: vip.id }, 403)).body.error.code, 'SUBSCRIPTION_REQUIRED')
+    const found = (await guest.get(`/profiles?designation_id=${premium.id}`, 200)).body.items
+    assert.deepEqual(found.map((x) => [x.id, x.designation.name, x.verified]), [[user.id, 'Verified Actor', true]])
+    const listed = (await admin.get(`/admin/users?designation_id=${premium.id}`, 200)).body.items
+    assert.deepEqual(listed.map((x) => [x.id, x.designation]), [[user.id, 'Verified Actor']])
     // Admins can add their own designations. Removing one clears it from profiles.
     const made = (await admin.post('/admin/designations', { name: 'Dubbing Artist', subscribers_only: false, is_active: true }, 201)).body
     await user.patch('/users/me', { designation_id: made.id }, 200)

@@ -15,6 +15,8 @@ export const gradients = {
   movies: tile('#B23BE6', '#5A127F'),
   ott: tile('#1E9FD6', '#0B4F7D'),
   jobs: tile('#18B5A5', '#0A5E56'),
+  membership: tile('#E2A21B', '#7A4A06'),
+  referral: tile('#D6336C', '#6E0F33'),
 };
 
 export const colors = {

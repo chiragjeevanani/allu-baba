@@ -84,9 +84,26 @@ export function MembershipPage() {
   const mine = useGet('/subscriptions/me', { staleTime: 0 })
   // One key for each plan, so retrying after a network problem can't create a second order.
   const keys = useRef({})
+  // A promo code from the admin panel, checked against each plan: { code, results: { planId: { price, validity_days } } }.
+  const [code, setCode] = useState('')
+  const [promo, setPromo] = useState(null)
+  const applyPromo = useAction(async () => {
+    const results = {}
+    let firstError = null
+    for (const plan of plans.data?.items ?? []) {
+      try {
+        results[plan.id] = await api.post('/subscriptions/promo', { plan_id: plan.id, code: code.trim() })
+      } catch (error) {
+        firstError ??= error
+      }
+    }
+    if (!Object.keys(results).length) throw firstError
+    return { code: code.trim(), results }
+  }, { onSuccess: setPromo })
   const buy = useAction((planId) => {
     keys.current[planId] ??= uniqueKey()
-    return api.post('/subscriptions', { plan_id: planId, idempotency_key: keys.current[planId] })
+    const promoCode = promo?.results[planId] ? promo.code : undefined
+    return api.post('/subscriptions', { plan_id: planId, idempotency_key: keys.current[planId], ...(promoCode && { promo_code: promoCode }) })
   }, {
     refresh: ['/payments'],
     onSuccess: (result, planId) => {
@@ -103,14 +120,25 @@ export function MembershipPage() {
       {plans.data && !plans.data.enabled && <Notice>{t('membership.closed')}</Notice>}
       <div className="plans">
         {plans.data?.fotd_discount_percent > 0 && <Notice>{t('membership.fotdDiscount', { n: plans.data.fotd_discount_percent })}</Notice>}
+        {plans.data?.enabled && (
+          <form className="panel promo" onSubmit={(e) => { e.preventDefault(); if (code.trim().length >= 3) applyPromo.mutate() }}>
+            <Row className="promo-row">
+              <span className="flex"><Field label={t('promo.label')} value={code} onChange={(value) => { setCode(value.toUpperCase()); setPromo(null) }} maxLength={30} autoCapitalize="characters" spellCheck={false} /></span>
+              <Button type="submit" kind="secondary" title={t('promo.apply')} busy={applyPromo.isPending} disabled={code.trim().length < 3} />
+            </Row>
+            {promo && <Notice>{t('promo.applied', { code: promo.code })}{Object.values(promo.results)[0]?.description ? ` · ${Object.values(promo.results)[0].description}` : ''}</Notice>}
+          </form>
+        )}
       {plans.data?.items.map((plan) => {
+          const offer = promo?.results[plan.id]
+          const price = offer ? offer.price : plan.your_price ?? plan.price
           const benefits = language === 'te' && plan.benefits_te.length ? plan.benefits_te : plan.benefits
           return (
             <div key={plan.id} className="panel">
               <Txt kind="heading" as="h2">{pick(plan, 'name')}</Txt>
               <Txt>
-                {plan.your_price < plan.price && <s className="muted">{money(plan.price)}</s>}{plan.your_price < plan.price ? ' ' : ''}
-                {t('membership.price', { price: money(plan.your_price ?? plan.price), days: plan.validity_days })}
+                {price < plan.price && <s className="muted">{money(plan.price)}</s>}{price < plan.price ? ' ' : ''}
+                {t('membership.price', { price: money(price), days: offer ? offer.validity_days : plan.validity_days })}
               </Txt>
               {benefits.map((benefit) => <Row key={benefit} className="top"><Icon name="check" size={20} color="good" /><Txt className="flex">{benefit}</Txt></Row>)}
               {plan.terms ? <Txt kind="small" color="muted">{plan.terms}</Txt> : null}

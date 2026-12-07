@@ -152,12 +152,33 @@ export function MembershipScreen() {
   const mine = useGet('/subscriptions/me', { staleTime: 0 });
   // One key for each plan, so retrying after a network problem can't create a second order.
   const keys = useRef({});
+  // A promo code from the admin panel, checked against each plan: { code, results: { planId: { price, validity_days } } }.
+  const [code, setCode] = useState('');
+  const [promo, setPromo] = useState(null);
+  const applyPromo = useAction(
+    async () => {
+      const results = {};
+      let firstError = null;
+      for (const plan of plans.data?.items ?? []) {
+        try {
+          results[plan.id] = await api.post('/subscriptions/promo', { plan_id: plan.id, code: code.trim() });
+        } catch (error) {
+          firstError ??= error;
+        }
+      }
+      if (!Object.keys(results).length) throw firstError;
+      return { code: code.trim(), results };
+    },
+    { onSuccess: setPromo },
+  );
   const buy = useAction(
     planId => {
       keys.current[planId] ??= uniqueKey();
+      const promoCode = promo?.results[planId] ? promo.code : undefined;
       return api.post('/subscriptions', {
         plan_id: planId,
         idempotency_key: keys.current[planId],
+        ...(promoCode && { promo_code: promoCode }),
       });
     },
     {
@@ -192,7 +213,41 @@ export function MembershipScreen() {
       {plans.data?.fotd_discount_percent > 0 && (
         <Notice>{t('membership.fotdDiscount', { n: plans.data.fotd_discount_percent })}</Notice>
       )}
+      {plans.data?.enabled && (
+        <View style={s.panel}>
+          <Row style={s.promoRow}>
+            <View style={s.flex}>
+              <Field
+                label={t('promo.label')}
+                value={code}
+                onChangeText={value => {
+                  setCode(value.toUpperCase());
+                  setPromo(null);
+                }}
+                autoCapitalize="characters"
+                autoCorrect={false}
+                maxLength={30}
+              />
+            </View>
+            <Button
+              kind="secondary"
+              title={t('promo.apply')}
+              busy={applyPromo.isPending}
+              disabled={code.trim().length < 3}
+              onPress={() => applyPromo.mutate()}
+              style={s.promoButton}
+            />
+          </Row>
+          {promo && (
+            <Notice>
+              {t('promo.applied', { code: promo.code })}
+              {Object.values(promo.results)[0]?.description ? ` · ${Object.values(promo.results)[0].description}` : ''}
+            </Notice>
+          )}
+        </View>
+      )}
       {plans.data?.items.map(plan => {
+        const offer = promo?.results[plan.id];
         const benefits =
           language === 'te' && plan.benefits_te.length
             ? plan.benefits_te
@@ -201,14 +256,14 @@ export function MembershipScreen() {
           <View key={plan.id} style={s.panel}>
             <Txt kind="heading">{pick(plan, 'name')}</Txt>
             <Txt>
-              {plan.your_price < plan.price && (
+              {(offer ? offer.price : plan.your_price) < plan.price && (
                 <Txt style={s.struck} color={colors.muted}>
                   {money(plan.price)}{' '}
                 </Txt>
               )}
               {t('membership.price', {
-                price: money(plan.your_price ?? plan.price),
-                days: plan.validity_days,
+                price: money(offer ? offer.price : plan.your_price ?? plan.price),
+                days: offer ? offer.validity_days : plan.validity_days,
               })}
             </Txt>
             {benefits.map(benefit => (
@@ -960,4 +1015,6 @@ const s = StyleSheet.create({
     borderBottomColor: colors.line,
   },
   unread: { backgroundColor: colors.accentSoft },
+  promoRow: { alignItems: 'flex-end', gap: 8 },
+  promoButton: { minHeight: 48 },
 });

@@ -130,8 +130,10 @@ const RESOURCES = {
   },
   designations: {
     permission: 'settings', title: 'name',
-    schema: { key: z.string().regex(/^[a-z0-9_]{2,40}$/).optional(), name: text(60), name_te: opt(60), name_hi: opt(60), subscribers_only: bool, is_active: bool, sort_order: order },
-    defaults: { name_te: '', name_hi: '', subscribers_only: false, is_active: true, sort_order: 0 },
+    schema: { key: z.string().regex(/^[a-z0-9_]{2,40}$/).optional(), name: text(60), name_te: opt(60), name_hi: opt(60), subscribers_only: bool, plan: z.enum(['regular', 'super']).nullish(), is_active: bool, sort_order: order },
+    // subscribers_only is kept in step with plan for older apps.
+    convert: (body) => (body.plan !== undefined ? { ...body, subscribers_only: Boolean(body.plan) } : body),
+    defaults: { name_te: '', name_hi: '', plan: null, subscribers_only: false, is_active: true, sort_order: 0 },
     onDelete: { clear: [['user_profiles', 'designation_id']] },
   },
   'job-categories': {
@@ -147,7 +149,8 @@ const RESOURCES = {
   },
   'youtube-shortcuts': {
     collection: 'youtube_shortcuts', permission: 'discovery', title: 'title',
-    schema: { title: text(80), title_te: opt(80), url: httpsUrl, is_active: bool, sort_order: order }, defaults: { title_te: '', is_active: true, sort_order: 0 },
+    schema: { title: text(80), title_te: opt(80), title_hi: opt(80), url: httpsUrl, language: z.enum(['te', 'hi']).nullish(), is_active: bool, sort_order: order },
+    defaults: { title_te: '', title_hi: '', language: null, is_active: true, sort_order: 0 },
     check: (_tx, row) => assertAllowedUrl(row.url, YOUTUBE_DOMAINS, 'The YouTube link'),
   },
   'live-links': {
@@ -229,11 +232,34 @@ const RESOURCES = {
   banners: {
     permission: 'settings', title: 'title', media: 'media_id',
     schema: {
-      title: text(120), title_te: opt(120), placement: z.enum(['home', 'login', 'tickets']).optional(), link_url: httpsUrl.nullish(), media_id: optId,
+      title: text(120), title_te: opt(120), placement: z.enum(['home', 'login', 'tickets', 'clubs', 'logo']).optional(), link_url: httpsUrl.nullish(), media_id: optId,
       starts_at: when.nullish(), ends_at: when.nullish(), is_active: bool, sort_order: order,
     },
     defaults: { title_te: '', placement: 'home', link_url: null, media_id: null, starts_at: null, ends_at: null, is_active: false, sort_order: 0 },
     convert: (body) => ({ ...body, ...(body.starts_at && { starts_at: new Date(body.starts_at) }), ...(body.ends_at && { ends_at: new Date(body.ends_at) }) }),
+  },
+  // Promo codes for memberships, from the client's notes of 7 Dec 2026. A code gives a percentage or a fixed amount off,
+  // and can also set how long the plan lasts (for example ₹1 for 90 days as a trial).
+  'promo-codes': {
+    collection: 'promo_codes', permission: 'payments', title: 'code', noDelete: true,
+    schema: {
+      code: z.string().trim().toUpperCase().regex(/^[A-Z0-9_-]{3,30}$/, 'Use 3 to 30 letters, numbers, - or _.'), description: opt(200),
+      percent_off: z.number().int().min(1).max(100).nullish(), amount_off: z.number().int().min(100).nullish(), validity_days: z.number().int().min(1).max(3650).nullish(),
+      plan_key: z.string().regex(/^[a-z0-9_]{2,30}$/).nullish(), starts_at: when.nullish(), ends_at: when.nullish(),
+      max_uses: z.number().int().min(1).nullish(), is_active: bool,
+    },
+    defaults: { description: '', percent_off: null, amount_off: null, validity_days: null, plan_key: null, starts_at: null, ends_at: null, max_uses: null, is_active: true },
+    convert: (body) => ({ ...body, ...(body.starts_at && { starts_at: new Date(body.starts_at) }), ...(body.ends_at && { ends_at: new Date(body.ends_at) }) }),
+    check: async (tx, row) => {
+      if (!row.percent_off && !row.amount_off && !row.validity_days) throw badRequest('Give a discount, a fixed amount off or a number of days.')
+      if (row.percent_off && row.amount_off) throw badRequest('Use either a percentage or a fixed amount off, not both.')
+      if (await tx.exists('promo_codes', { code: row.code, id: { $ne: row.id } })) throw conflict('There is already a promo code with this name.')
+    },
+    extra: async (rows) => {
+      const used = await db.aggregate('subscriptions', [{ $match: { promo_code_id: { $in: rows.map((r) => r.id) }, status: { $ne: 'cancelled' } } }, { $group: { _id: '$promo_code_id', n: { $sum: 1 } } }])
+      const count = new Map(used.map((u) => [u._id, u.n]))
+      return rows.map((r) => ({ ...r, used: count.get(r.id) ?? 0 }))
+    },
   },
   'language-strings': { collection: 'language_strings', permission: 'settings', title: 'key', schema: { language, key: z.string().regex(/^[\w.]{1,80}$/), value: text(1000) } },
   'legal-pages': { collection: 'legal_pages', permission: 'settings', title: 'title', schema: { slug: z.string().regex(/^[a-z-]{2,40}$/), language, title: text(120), body: text(50_000) } },

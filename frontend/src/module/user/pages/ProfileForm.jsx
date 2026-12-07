@@ -1,5 +1,5 @@
 import { Alert } from '@app/lib/alert'
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
 import { Script } from '../components/brand'
@@ -52,42 +52,30 @@ function ChoiceSheet({ title, options, value, onChange, onClose, onLocked }) {
         <span className="sheet-handle" />
         <Txt kind="heading">{title}</Txt>
         <div className="sheet-list">
-          {options.map((option) => {
+          {options.map((option, index) => {
             const on = many ? value.includes(option.id) : value === option.id
+            // Options can come in sections, such as the designations for Free, Premium and Super Premium members.
+            const section = option.section && option.section !== options[index - 1]?.section ? option.section : null
             const press = () => {
               if (option.locked) return onLocked()
               if (!many) { onChange(option.id); return onClose() }
               return onChange(on ? value.filter((v) => v !== option.id) : [...value, option.id])
             }
             return (
-              <Press key={option.id} role={many ? 'checkbox' : 'radio'} aria-checked={on} onClick={press} className={`option${on ? ' option-on' : ''}`}>
-                <Txt color={option.locked ? 'muted' : 'cream'} className="flex">{option.name}</Txt>
-                {option.locked
-                  ? <span className="plan-only"><Icon name="crown" size={14} color="accent" /><Txt kind="small" color="accent">{t('reg.planOnly')}</Txt></span>
-                  : on && <Icon name="check" size={20} color="accent" />}
-              </Press>
+              <Fragment key={option.id}>
+                {section && <Txt kind="small" color="accent" className="sheet-section">{section}</Txt>}
+                <Press role={many ? 'checkbox' : 'radio'} aria-checked={on} onClick={press} className={`option${on ? ' option-on' : ''}`}>
+                  <Txt color={option.locked ? 'muted' : 'cream'} className="flex">{option.name}</Txt>
+                  {option.locked
+                    ? <span className="plan-only"><Icon name="crown" size={14} color="accent" /><Txt kind="small" color="accent">{option.lockedText ?? t('reg.planOnly')}</Txt></span>
+                    : on && <Icon name="check" size={20} color="accent" />}
+                </Press>
+              </Fragment>
             )
           })}
         </div>
         {many && <Button title={t('common.save')} onClick={onClose} />}
       </div>
-    </div>
-  )
-}
-
-/** Small chips that scroll sideways, for favourite directors, movies and genres. */
-function ChipRow({ options, value, onChange }) {
-  return (
-    <div className="form-chips">
-      {options.map((option) => {
-        const on = value.includes(option.id)
-        return (
-          <Press key={option.id} aria-pressed={on} onClick={() => onChange(on ? value.filter((v) => v !== option.id) : [...value, option.id])}
-            className={`form-chip${on ? ' form-chip-on' : ''}`}>
-            <Txt lines={1}>{option.name}</Txt>
-          </Press>
-        )
-      })}
     </div>
   )
 }
@@ -131,6 +119,8 @@ function PhotoInput({ inputRef, camera, onFile }) {
   )
 }
 
+const PLAN_RANK = { regular: 1, super: 2 }
+
 export function ProfileForm({ mode }) {
   const register = mode === 'register'
   const { t, user, language, setLanguage, languages, setUser, signOut, pick } = useApp()
@@ -144,6 +134,11 @@ export function ProfileForm({ mode }) {
   const genres = useGet('/genres').data?.items ?? []
   const categories = useGet('/jobs/categories').data?.items ?? []
   const named = (list, field = 'name') => list.map((item) => ({ id: item.id, name: pick(item, field) }))
+  /** The first chosen name and how many more, such as "Action +2". */
+  const summary = (options, chosen) => {
+    const names = options.filter((o) => chosen.includes(o.id)).map((o) => o.name)
+    return names.length > 1 ? t('reg.chosen', { first: names[0], n: names.length - 1 }) : names[0] ?? t('reg.choose')
+  }
   const ids = (list) => (list ?? []).map((item) => item.id)
   const subscribed = Boolean(user.subscription)
   const camera = useRef(null)
@@ -194,7 +189,15 @@ export function ProfileForm({ mode }) {
   const complete = form.display_name.trim().length >= 2 && form.username.trim().length >= 3 && form.gender && form.fan_of_celebrity_id
 
   const designation = designations.find((d) => d.id === designationId)
-  const designationOptions = designations.map((d) => ({ id: d.id, name: pick(d, 'name'), locked: d.subscribers_only && !subscribed && d.id !== user.designation_id }))
+  // Free titles are for everyone, Premium ones need a plan and Super Premium ones the Super plan.
+  const myRank = PLAN_RANK[user.subscription?.key] ?? (subscribed ? 1 : 0)
+  const designationOptions = designations.map((d) => {
+    const needs = d.plan ?? (d.subscribers_only ? 'regular' : null)
+    return {
+      id: d.id, name: pick(d, 'name'), section: t(needs === 'super' ? 'reg.tierSuper' : needs ? 'reg.tierPremium' : 'reg.tierFree'),
+      locked: Boolean(needs) && myRank < PLAN_RANK[needs] && d.id !== user.designation_id, lockedText: t(needs === 'super' ? 'reg.superOnly' : 'reg.planOnly'),
+    }
+  })
   const languageName = languages.find((l) => l.code === language)?.native_name
   const jobNames = named(categories).filter((c) => form.job_category_ids.includes(c.id)).map((c) => c.name)
   // Plans can only be bought after signing up.
@@ -220,23 +223,24 @@ export function ProfileForm({ mode }) {
             )}
             {upload.isPending && <span className="form-photo-busy"><Spinner /></span>}
           </Press>
+          {/* Name and phone sit next to the photo, so the space beside it is used. */}
           <div className="photo-side">
-            <Txt kind="small" color="muted">{t('reg.photoHint')}</Txt>
-            <div className="photo-pair">
-              <Press onClick={() => camera.current.click()} className="photo-choice"><Icon name="camera" size={17} color="cream" /><Txt kind="small" color="cream" className="bold">{t('reg.camera')}</Txt></Press>
-              <Press onClick={() => gallery.current.click()} className="photo-choice"><Icon name="image" size={17} color="cream" /><Txt kind="small" color="cream" className="bold">{t('reg.gallery')}</Txt></Press>
+            <label className="mini-field">
+              <Txt className="mini-label" color="muted" as="span">{t('reg.name')}</Txt>
+              <input className="mini-input" value={form.display_name} onChange={(e) => set('display_name')(e.target.value)} maxLength={60} autoComplete="name" placeholder={t('reg.namePlaceholder')} />
+            </label>
+            <div className="mini-field">
+              <Txt className="mini-label" color="muted" as="span">{t('reg.phone')}</Txt>
+              <span className="mini-value"><Txt color="cream" className="flex" lines={1}>{user.phone?.replace(/^\+91/, '')}</Txt><span role="img" aria-label={t('reg.verified')}><Icon name="circle-check" size={18} color="good" /></span></span>
             </div>
           </div>
           <PhotoInput inputRef={camera} camera onFile={(f) => upload.mutate(f)} />
           <PhotoInput inputRef={gallery} onFile={(f) => upload.mutate(f)} />
         </div>
-
-        <FormRow icon="phone" label={t('reg.phone')}>
-          <span className="chosen"><Txt color="cream" className="flex">{user.phone?.replace(/^\+91/, '')}</Txt><span role="img" aria-label={t('reg.verified')}><Icon name="circle-check" size={20} color="good" /></span></span>
-        </FormRow>
-        <FormRow icon="user" label={t('reg.name')}>
-          <RowInput value={form.display_name} onChange={set('display_name')} maxLength={60} autoComplete="name" aria-label={t('reg.name')} />
-        </FormRow>
+        <div className="photo-pair">
+          <Press onClick={() => camera.current.click()} className="photo-choice"><Icon name="camera" size={16} color="cream" /><Txt kind="small" color="cream" className="bold">{t('reg.camera')}</Txt></Press>
+          <Press onClick={() => gallery.current.click()} className="photo-choice"><Icon name="image" size={16} color="cream" /><Txt kind="small" color="cream" className="bold">{t('reg.gallery')}</Txt></Press>
+        </div>
         <FormRow icon="star" label={t('reg.displayName')}>
           <RowInput value={form.username} onChange={(v) => set('username')(v.replace(/\s/g, ''))} maxLength={30} autoCapitalize="none" autoCorrect="off"
             spellCheck={false} placeholder={t('reg.displayNameHint')} aria-label={t('reg.displayName')} />
@@ -247,12 +251,12 @@ export function ProfileForm({ mode }) {
         <FormRow icon="map-pin" label={t('reg.city')}>
           <RowInput value={form.city} onChange={set('city')} maxLength={80} aria-label={t('reg.city')} />
         </FormRow>
-        <FormRow icon="map-pin" label={t('reg.showCity')} hint={t('reg.showCityHint')} className="form-row-toggle">
-          <Toggle bare label={t('reg.showCity')} value={form.show_city} onChange={set('show_city')} />
-        </FormRow>
-        <FormRow icon="lock" label={t('reg.private')} hint={t('reg.privateHint')} className="form-row-toggle">
-          <Toggle bare label={t('reg.private')} value={form.is_private} onChange={set('is_private')} />
-        </FormRow>
+        {/* Two small switches side by side instead of two tall rows. */}
+        <div className="form-switches">
+          <div className="form-switch"><Icon name="map-pin" size={17} color="accent" /><Txt kind="small" className="flex" lines={2}>{t('reg.showCity')}</Txt><Toggle bare label={t('reg.showCity')} value={form.show_city} onChange={set('show_city')} /></div>
+          <span className="form-switch-line" />
+          <div className="form-switch"><Icon name="lock" size={17} color="accent" /><Txt kind="small" className="flex" lines={2}>{t('reg.private')}</Txt><Toggle bare label={t('reg.private')} value={form.is_private} onChange={set('is_private')} /></div>
+        </div>
         <FormRow icon="globe" label={t('reg.language')} onClick={() => setSheet('language')}>
           <Chosen text={languageName} />
         </FormRow>
@@ -276,16 +280,16 @@ export function ProfileForm({ mode }) {
         <FormRow badge={<YouTube />} label={t('reg.youtube')}>
           <RowInput value={form.youtube} onChange={set('youtube')} autoCapitalize="none" spellCheck={false} placeholder="@channel" aria-label={t('reg.youtube')} />
         </FormRow>
-        <FormRow icon="star" label={t('reg.directors')} className="form-row-chips">
-          <ChipRow options={named(directors)} value={form.director_ids} onChange={set('director_ids')} />
+        <FormRow icon="star" label={t('reg.directors')} onClick={() => setSheet('directors')}>
+          <Chosen text={summary(named(directors), form.director_ids)} />
         </FormRow>
-        <FormRow icon="drama" label={t('reg.genres')} className="form-row-chips">
-          <ChipRow options={named(genres)} value={form.genre_ids} onChange={set('genre_ids')} />
+        <FormRow icon="drama" label={t('reg.genres')} onClick={() => setSheet('genres')}>
+          <Chosen text={summary(named(genres), form.genre_ids)} />
         </FormRow>
-        <FormRow icon="heart" label={t('reg.interests')}>
+        <FormRow icon="heart" label={t('reg.interestsShort')}>
           <RowInput value={form.interests} onChange={set('interests')} placeholder={t('reg.interestsHint')} aria-label={t('reg.interests')} />
         </FormRow>
-        <FormRow icon="bell" label={t('reg.jobs')} onClick={() => (subscribed ? setSheet('jobs') : Alert.alert(t('reg.planOnly'), t('reg.jobsLocked')))}>
+        <FormRow icon="bell" label={t('reg.jobsShort')} onClick={() => (subscribed ? setSheet('jobs') : Alert.alert(t('reg.planOnly'), t('reg.jobsLocked')))}>
           {subscribed
             ? <Chosen text={jobNames.length > 1 ? t('reg.chosen', { first: jobNames[0], n: jobNames.length - 1 }) : jobNames[0] ?? t('reg.choose')} />
             : <span className="chosen"><Icon name="crown" size={16} color="accent" /><Txt kind="small" color="accent" className="flex">{t('reg.planOnly')}</Txt><Icon name="lock" size={16} color="muted" /></span>}
@@ -338,6 +342,12 @@ export function ProfileForm({ mode }) {
       )}
       {sheet === 'language' && (
         <ChoiceSheet title={t('reg.language')} options={languages.map((l) => ({ id: l.code, name: l.native_name }))} value={language} onChange={setLanguage} onClose={() => setSheet(null)} />
+      )}
+      {sheet === 'directors' && (
+        <ChoiceSheet title={t('reg.directors')} options={named(directors)} value={form.director_ids} onChange={set('director_ids')} onClose={() => setSheet(null)} />
+      )}
+      {sheet === 'genres' && (
+        <ChoiceSheet title={t('reg.genres')} options={named(genres)} value={form.genre_ids} onChange={set('genre_ids')} onClose={() => setSheet(null)} />
       )}
       {sheet === 'jobs' && (
         <ChoiceSheet title={t('reg.jobs')} options={named(categories)} value={form.job_category_ids} onChange={set('job_category_ids')} onClose={() => setSheet(null)} />

@@ -89,8 +89,8 @@ export function AppProvider({ children }) {
       t,
       settings: bootstrap?.settings ?? {},
       languages: bootstrap?.languages ?? [
-        { code: 'te', native_name: 'తెలుగు' },
         { code: 'en', native_name: 'English' },
+        { code: 'te', native_name: 'తెలుగు' },
         { code: 'hi', native_name: 'हिन्दी' },
       ],
       banners: bootstrap?.banners ?? [],

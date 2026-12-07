@@ -72,15 +72,30 @@ function FanCard() {
         </Txt>
       </View>
       {fan ? (
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => navigation.navigate('Profile', { id: fan.user_id })}
-          style={s.fanPerson}
-        >
-          <View style={s.fanRing}>
+        <View style={s.fanPerson}>
+          {/* The client asked for the photo to open the fan's Instagram. Without one it opens their profile. */}
+          <Pressable
+            accessibilityRole={fan.instagram_url ? 'link' : 'button'}
+            accessibilityLabel={fan.instagram_url ? `Instagram, ${fan.display_name}` : fan.display_name}
+            onPress={() =>
+              fan.instagram_url
+                ? openLink(fan.instagram_url, t('error.link'))
+                : navigation.navigate('Profile', { id: fan.user_id })
+            }
+            style={s.fanRing}
+          >
             <Avatar person={fan} size={34} />
-          </View>
-          <View style={s.flex}>
+            {fan.instagram_url ? (
+              <View style={s.fanInsta}>
+                <Icon name="camera" size={9} color="#fff" />
+              </View>
+            ) : null}
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => navigation.navigate('Profile', { id: fan.user_id })}
+            style={s.flex}
+          >
             <Txt style={s.fanName} color={colors.cream} numberOfLines={1}>
               {fan.display_name}
             </Txt>
@@ -89,8 +104,8 @@ function FanCard() {
                 {tag}
               </Txt>
             ) : null}
-          </View>
-        </Pressable>
+          </Pressable>
+        </View>
       ) : null}
       <Pill
         on
@@ -198,13 +213,54 @@ function Hero({ onMenu }) {
   );
 }
 
-/** Every approved club, biggest first, with Join or Following under each. */
+/**
+ * Moves a sideways list along by itself, one item every few seconds, and back to the start at the end.
+ * It stops for a while when someone scrolls it by hand. Returns props for the ScrollView.
+ */
+function useAutoScroll(count, step) {
+  const ref = useRef(null);
+  const x = useRef(0);
+  const max = useRef(0);
+  const size = useRef({ content: 0, box: 0 });
+  const pausedUntil = useRef(0);
+  useEffect(() => {
+    if (count < 4 || reduceMotion()) return undefined;
+    const timer = setInterval(() => {
+      if (Date.now() < pausedUntil.current || max.current <= 0) return;
+      const next = x.current + step > max.current + 1 ? 0 : Math.min(x.current + step, max.current);
+      ref.current?.scrollTo({ x: next, animated: true });
+    }, 2800);
+    return () => clearInterval(timer);
+  }, [count, step]);
+  return {
+    ref,
+    scrollEventThrottle: 100,
+    onScroll: e => {
+      x.current = e.nativeEvent.contentOffset.x;
+    },
+    // How far the list can move: its full width less the part on screen.
+    onContentSizeChange: w => {
+      size.current.content = w;
+      max.current = size.current.content - size.current.box;
+    },
+    onLayout: e => {
+      size.current.box = e.nativeEvent.layout.width;
+      max.current = size.current.content - size.current.box;
+    },
+    onScrollBeginDrag: () => {
+      pausedUntil.current = Date.now() + 8000;
+    },
+  };
+}
+
+/** Every approved club, biggest first, with Join or Following under each. Moves along by itself. */
 function ClubStrip() {
   const { t, ready } = useApp();
   const navigation = useNavigation();
   const memberOnly = useMemberOnly();
   const clubs = useGet('/fan-clubs?limit=15').data?.items ?? [];
   const [busy, setBusy] = useState(null);
+  const scroller = useAutoScroll(clubs.length, 100);
   const join = useAction(id => api.put(`/fan-clubs/${id}/membership`), {
     refresh: ['/fan-clubs', '/posts'],
     onSuccess: () => setBusy(null),
@@ -224,7 +280,7 @@ function ClubStrip() {
           <Icon name="arrow-right" size={16} color={colors.cream} />
         </Pressy>
       </View>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.clubs}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.clubs} {...scroller}>
         {clubs.map((club, i) => {
           const status = ready ? club.membership?.status : null;
           return (
@@ -443,7 +499,7 @@ function Menu({ onClose }) {
 const renderPost = ({ item }) => <PostCard post={item} card />;
 
 export function HomeScreen() {
-  const { t, ready, user, settings } = useApp();
+  const { t, ready, user, settings, language } = useApp();
   const memberOnly = useMemberOnly();
   const [chosen, setFeed] = useState(null);
   const [tag, setTag] = useState(null);
@@ -451,7 +507,8 @@ export function HomeScreen() {
   const feed = chosen ?? (ready ? 'following' : 'latest');
   const tags = useGet('/posts/trending').data?.items ?? [];
   const activeTag = feed === 'tags' ? tag ?? tags[0]?.tag : null;
-  const result = usePaged('/posts', feed === 'tags' ? { feed: 'latest', tag: activeTag ?? '' } : { feed });
+  // Posts in the member's language come first (the client's notes of 7 Dec 2026).
+  const result = usePaged('/posts', feed === 'tags' ? { feed: 'latest', tag: activeTag ?? '', language } : { feed, language });
   const offerPremium = Boolean(settings.subscriptions_enabled) && !(ready && user.subscription);
   const choose = next => (next === 'following' && !ready ? memberOnly(() => setFeed(next)) : setFeed(next));
 
@@ -536,6 +593,17 @@ const s = StyleSheet.create({
   fanTitleText: { fontSize: 12, lineHeight: 16, fontWeight: '700' },
   fanPerson: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   fanRing: { borderRadius: 19, borderWidth: 1.5, borderColor: colors.accent },
+  fanInsta: {
+    position: 'absolute',
+    right: -3,
+    bottom: -3,
+    width: 15,
+    height: 15,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#D62976',
+  },
   fanName: { fontSize: 13, lineHeight: 17, fontWeight: '700' },
   fanTag: { fontSize: 10, lineHeight: 13 },
   fanButton: { minHeight: 28, alignSelf: 'stretch' },

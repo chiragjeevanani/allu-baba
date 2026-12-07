@@ -1,6 +1,7 @@
 import { posterColors } from '@app/theme'
 import { useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import { youtubeId, youtubeThumb } from '@app/lib/video'
 import { api } from '../api/client'
 import PagedList from '../components/PagedList'
 import PostCard from '../components/PostCard'
@@ -134,15 +135,20 @@ export function TicketsPage() {
   )
 }
 
+/** The film languages members can filter movies by. */
+const MOVIE_LANGUAGES = ['te', 'hi', 'ta', 'ml', 'kn', 'en']
+
 export function MoviesPage() {
   const { t } = useApp()
   const [text, setText] = useState('')
   const [status, setStatus] = useState('')
+  const [movieLanguage, setMovieLanguage] = useState('')
   const statuses = ['in_cinemas', 'upcoming', 'announced', 'released', 'postponed']
   return (
-    <PagedList grid result={usePaged('/movies', { q: useDelayed(text.trim()), status })} empty={t('movies.empty')} renderItem={(movie) => <MovieRow movie={movie} />}
+    <PagedList grid result={usePaged('/movies', { q: useDelayed(text.trim()), status, language: movieLanguage })} empty={t('movies.empty')} renderItem={(movie) => <MovieRow movie={movie} />}
       header={
         <SearchHeader text={text} setText={setText} placeholder={t('movies.search')}>
+          <Choices scroll optional options={MOVIE_LANGUAGES.map((id) => ({ id, name: t(`movies.lang.${id}`) }))} value={movieLanguage} onChange={setMovieLanguage} />
           <Choices scroll optional options={statuses.map((id) => ({ id, name: t(`status.${id}`) }))} value={status} onChange={setStatus} />
         </SearchHeader>
       } />
@@ -437,8 +443,10 @@ const LIVE = { tv: ['watch.tv', 'tv'], ott: ['watch.ott', 'clapperboard'], fm: [
 
 /** YouTube shortcuts, then the free live TV, OTT and FM links the client supplies. Everything opens outside ALLU BABA. */
 export function WatchPage() {
-  const { t, pick } = useApp()
-  const shortcuts = useGet('/youtube/shortcuts')
+  const { t, pick, language } = useApp()
+  const navigate = useNavigate()
+  const shortcuts = useGet(`/youtube/shortcuts?language=${language}`)
+  const videos = (useGet(`/youtube/videos?limit=10&language=${language === 'hi' ? 'hi' : 'te'}`).data?.items ?? []).filter((v) => youtubeId(v.url))
   const live = useGet('/live-links').data?.items ?? []
   return (
     <Page result={shortcuts}>
@@ -455,6 +463,18 @@ export function WatchPage() {
                 </Press>
               )
             })}
+          </div>
+        </Section>
+      )}
+      {videos.length > 0 && (
+        <Section title={t('watch.videos')}>
+          <div className="video-strip">
+            {videos.map((video) => (
+              <Press key={video.id} label={`${t('player.play')}: ${video.title}`} onClick={() => navigate(`/play/${youtubeId(video.url)}`, { state: { title: video.title } })} className="video-card">
+                <span className="video-card-thumb"><img src={youtubeThumb(youtubeId(video.url))} alt="" loading="lazy" /><span className="video-play"><Icon name="play" size={18} /></span></span>
+                <Txt kind="small" color="cream" lines={2} className="bold">{video.title}</Txt>
+              </Press>
+            ))}
           </div>
         </Section>
       )}
@@ -479,6 +499,22 @@ export function WatchPage() {
         )
       })}
       {!shortcuts.data?.items.length && !live.length && <Txt color="muted">{t('watch.empty')}</Txt>}
+    </Page>
+  )
+}
+
+/** Plays a YouTube video on the site, with YouTube's own player. Matches PlayerScreen in the app. */
+export function PlayerPage() {
+  const { t } = useApp()
+  const { id } = useParams()
+  const title = useLocation().state?.title
+  return (
+    <Page>
+      <div className="player-frame">
+        <iframe src={`https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0`} title={title ?? 'YouTube'} allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowFullScreen />
+      </div>
+      {title ? <Txt kind="label" color="cream">{title}</Txt> : null}
+      <Button kind="secondary" icon="external-link" title={t('player.openYouTube')} href={`https://www.youtube.com/watch?v=${id}`} />
     </Page>
   )
 }

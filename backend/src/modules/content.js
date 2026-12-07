@@ -224,10 +224,16 @@ y.get('/youtube/videos', { summary: 'Official YouTube videos that are still avai
   })
 })
 
-y.get('/youtube/shortcuts', { summary: 'Tiles that open YouTube on a topic, such as the latest trailers' }, async () => ({
-  items: (await db.find('youtube_shortcuts', { is_active: true }, { sort: { sort_order: 1, title: 1 } }))
-    .filter((s) => urlAllowed(s.url, YOUTUBE_DOMAINS)).map((s) => ({ id: s.id, title: s.title, title_te: s.title_te, url: s.url })),
-}))
+y.get('/youtube/shortcuts', {
+  summary: 'Tiles that open YouTube on a topic, such as the latest trailers. With language, the tiles for that language (Telugu for English), plus tiles for every language.',
+  query: z.object({ language: z.enum(['en', 'te', 'hi']).optional() }),
+}, async ({ query }) => {
+  const rows = (await db.find('youtube_shortcuts', { is_active: true }, { sort: { sort_order: 1, title: 1 } })).filter((s) => urlAllowed(s.url, YOUTUBE_DOMAINS))
+  // The client's notes: YouTube links follow the member's language. English readers get the Telugu tiles.
+  const wanted = query.language === 'hi' ? 'hi' : query.language ? 'te' : null
+  const mine = wanted ? rows.filter((s) => !s.language || s.language === wanted) : rows
+  return { items: (mine.length ? mine : rows).map((s) => ({ id: s.id, title: s.title, title_te: s.title_te, title_hi: s.title_hi ?? '', url: s.url, language: s.language ?? null })) }
+})
 
 const live = api('live')
 export const liveRouter = live.router
