@@ -305,6 +305,57 @@ const ONCE = [
       'Sony LIV': 'Live Sports & Entertainment', Aha: 'Telugu Entertainment', 'Sun NXT': 'South Indian Entertainment', ManoramaMAX: 'Malayalam Entertainment' }
     for (const [name, tagline] of Object.entries(taglines)) await db.updateMany('ott_platforms', { name, tagline: { $exists: false } }, { $set: { tagline } })
   }],
+  ['2026-12-07-freetv-links', async () => {
+    // Live TV and Live News links on freetv.studio, checked to stream on 7 Dec 2026. Channels that already have a link keep it.
+    const links = [
+      ['tv', 'Colors', 'Colors.in'],
+      ['tv', 'Colors Cineplex', 'ColorsCineplex.in'],
+      ['tv', 'Sony Aath', 'SonyAath.in'],
+      ['tv', 'Sony Max', 'SonyMax.in'],
+      ['tv', 'Dangal TV', 'DangalTV.in'],
+      ['tv', 'Dangal 2', 'Dangal2.in'],
+      ['tv', 'DD National', 'DDNational.in'],
+      ['tv', 'Shemaroo TV', 'ShemarooTV.in'],
+      ['tv', 'Shemaroo Umang', 'ShemarooUmang.in'],
+      ['tv', 'E24', 'E24.in'],
+      ['tv', 'ETV Telugu', 'ETVTelugu.in'],
+      ['tv', 'ETV Josh', 'ETVJosh.in'],
+      ['tv', 'ETV Plus', 'ETVPlus.in'],
+      ['tv', 'ETV Comedy', 'ETVComedy.in'],
+      ['tv', 'ETV Cinema', 'ETVCinema.in'],
+      ['tv', 'Star Maa', 'StarMaa.in'],
+      ['tv', 'Star Maa Movies', 'StarMaaMovies.in'],
+      ['tv', 'Zee Telugu', 'ZeeTelugu.in'],
+      ['tv', 'Mahaa Max', 'MahaaMax.in'],
+      ['tv', 'Telugu One', 'TeluguOne.in'],
+      ['news', 'Aaj Tak', 'AajTak.in'],
+      ['news', 'ABP News', 'ABPNews.in'],
+      ['news', 'India TV', 'IndiaTV.in'],
+      ['news', 'Zee News', 'ZeeNews.in'],
+      ['news', 'DD News', 'DDNews.in'],
+      ['news', 'Times Now Navbharat', 'TimesNowNavbharat.in'],
+      ['news', 'Hindi Khabar', 'HindiKhabar.in'],
+      ['news', 'India Today', 'IndiaToday.in'],
+      ['news', 'News18 India', 'News18India.in'],
+      ['news', 'TV9 Telugu', 'TV9Telugu.in'],
+      ['news', 'NTV Telugu', 'NTVTelugu.in'],
+      ['news', 'TV5 News', 'TV5News.in'],
+      ['news', 'ABN Andhra Jyothi', 'ABNAndhraJyoti.in'],
+      ['news', 'ETV Andhra Pradesh', 'ETVAndhraPradesh.in'],
+      ['news', 'ETV Telangana', 'ETVTelangana.in'],
+      ['news', 'ETV News', 'ETVNews.in'],
+      ['news', 'HMTV', 'HMTV.in'],
+      ['news', 'V6 News', 'V6News.in'],
+      ['news', 'Zee Telugu News', 'ZeeTeluguNews.in'],
+      ['news', 'T News', 'TNews.in'],
+      ['news', 'Mahaa News', 'MahaaNews.in'],
+    ]
+    for (const [kind, name, page] of links) {
+      await db.updateMany('live_links', { kind, name, $or: [{ url: null }, { url: { $exists: false } }] }, { $set: { url: `https://freetv.studio/channel/${page}` } })
+    }
+    // The example channels from the demo data don't play.
+    await db.updateMany('live_links', { kind: { $in: ['tv', 'news'] }, name: /^Demo / }, { $set: { is_active: false } })
+  }],
   ['2026-12-07-old-designations', async () => {
     // Members with a title the client removed get the nearest new one, so their profile and Edit profile agree.
     const moves = { fan_area_president: 'hard_core_verified_fan', fan_club_president: 'hard_core_verified_fan', fan_club_leader: 'hard_core_verified_fan',
