@@ -184,7 +184,7 @@ function CreatePost({ startClub, startMovie, editing }) {
       {input(video, 'video/mp4')}
       {input(camera, 'image/*,video/mp4', { capture: 'environment' })}
 
-      {showLink && (
+      {(showLink || editing) && (
         <input className="create-link" value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://www.instagram.com/… or https://youtu.be/…"
           inputMode="url" autoCapitalize="none" spellCheck={false} aria-label={t('post.link')} />
       )}

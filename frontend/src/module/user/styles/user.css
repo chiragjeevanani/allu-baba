@@ -873,7 +873,7 @@
   .site-number { width: 22px; font-size: 15px; font-weight: 800; text-align: center; }
 
   /* Book Tickets */
-  .ticket-head { gap: 2px; padding: 12px 16px 10px; h1 { margin: 0; } }
+  .ticket-head { padding: 4px 16px 8px; }
   .banner-slider { position: relative; overflow: hidden; aspect-ratio: 2.6; border: 1px solid var(--border); border-radius: 18px; background: var(--surface); }
   .banner-slider-inset { margin: 0 12px; aspect-ratio: 2.5; }
   .banner-slider-track { display: flex; flex-direction: row; height: 100%; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; &::-webkit-scrollbar { display: none; } }

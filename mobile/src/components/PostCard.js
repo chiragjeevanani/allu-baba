@@ -372,7 +372,7 @@ function PostCard({ post, detail, club }) {
         ]);
       Alert.alert(t('post.options'), undefined, [
         cancel,
-        { text: t('post.delete'), style: 'destructive', onPress: confirmDelete },
+        { text: t('common.delete'), style: 'destructive', onPress: confirmDelete },
         { text: t('post.edit'), onPress: () => navigation.navigate('CreatePost', { edit: post }) },
       ]);
       return;

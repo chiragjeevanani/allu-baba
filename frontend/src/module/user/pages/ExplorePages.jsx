@@ -153,7 +153,6 @@ export function BookTicketsPage() {
     <Page className="page-flush">
       {/* The client's notes: smaller, like Home, with the pictures from the admin panel and no search box. */}
       <div className="ticket-head">
-        <Txt className="ticket-title" color="cream" as="h1">{t('tickets.title')}</Txt>
         <Txt kind="small" color="muted">{t('tickets.subtitle')}</Txt>
       </div>
       <BannerSlider placement="tickets" className="banner-slider-inset" />

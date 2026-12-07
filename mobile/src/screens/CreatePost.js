@@ -39,6 +39,9 @@ export function CreatePostScreen() {
   const params = useRoute().params ?? {};
   // Editing one of your posts: only the text, link and stars can change.
   const editing = params.edit ?? null;
+  useEffect(() => {
+    if (editing) navigation.setOptions({ title: t('post.edit') });
+  }, [editing, navigation, t]);
   const [club, setClub] = useState(params.club ?? null);
   const [body, setBody] = useState(editing?.body ?? '');
   const [link, setLink] = useState(editing?.link_url ?? '');
@@ -316,7 +319,7 @@ export function CreatePostScreen() {
           </GoldCard>
         )}
 
-        {showLink && (
+        {(showLink || editing) && (
           <TextInput
             value={link}
             onChangeText={setLink}

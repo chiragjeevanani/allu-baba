@@ -36,7 +36,7 @@ function SocialLink({ kind, url }) {
       {kind === 'instagram' ? <Instagram /> : <YouTube />}
       <span className="flex">
         <Txt className="profile-social-name" color="cream" lines={1}>{name}</Txt>
-        <Txt className="profile-social-handle" color={url ? 'accent' : 'muted'} lines={1}>{url ? `@${handle}` : t('me.addLink')}</Txt>
+        <Txt className="profile-social-handle" color={url ? 'accent' : 'muted'} lines={1}>{url ? (handle ? `@${handle}` : url.replace(/^https:\/\/(www\.)?/, '')) : t('me.addLink')}</Txt>
       </span>
       <Icon name={url ? 'external-link' : 'plus'} size={16} color="accent" />
     </Press>

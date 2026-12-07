@@ -260,9 +260,6 @@ export function BookTicketsScreen() {
     <Page style={s.noPadding}>
       {/* The client's notes: smaller, like Home, with the pictures from the admin panel and no search box. */}
       <View style={s.ticketHead}>
-        <Txt style={s.ticketTitle} color={colors.cream}>
-          {t('tickets.title')}
-        </Txt>
         <Txt kind="small" color={colors.muted}>
           {t('tickets.subtitle')}
         </Txt>
@@ -610,8 +607,7 @@ const s = StyleSheet.create({
   liveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#fff' },
   site: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, marginBottom: 8 },
   siteNumber: { width: 22, fontSize: 15, fontWeight: '800', textAlign: 'center' },
-  ticketHead: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 10, gap: 2 },
-  ticketTitle: { fontSize: 24, lineHeight: 30, fontWeight: '800' },
+  ticketHead: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 8 },
   searchInput: { flex: 1, minHeight: 48, color: colors.cream, fontSize: 15 },
   cityRow: { gap: 8, paddingHorizontal: 12, paddingBottom: 6 },
   sectionHead: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: 12, paddingBottom: 8 },

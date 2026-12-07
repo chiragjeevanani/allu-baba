@@ -305,6 +305,15 @@ const ONCE = [
       'Sony LIV': 'Live Sports & Entertainment', Aha: 'Telugu Entertainment', 'Sun NXT': 'South Indian Entertainment', ManoramaMAX: 'Malayalam Entertainment' }
     for (const [name, tagline] of Object.entries(taglines)) await db.updateMany('ott_platforms', { name, tagline: { $exists: false } }, { $set: { tagline } })
   }],
+  ['2026-12-07-old-designations', async () => {
+    // Members with a title the client removed get the nearest new one, so their profile and Edit profile agree.
+    const moves = { fan_area_president: 'hard_core_verified_fan', fan_club_president: 'hard_core_verified_fan', fan_club_leader: 'hard_core_verified_fan',
+      director: 'actor', youtuber: 'influencer' }
+    for (const [from, to] of Object.entries(moves)) {
+      const [old, next] = [await db.one('designations', { key: from }), await db.one('designations', { key: to })]
+      if (old && next) await db.updateMany('user_profiles', { designation_id: old.id }, { $set: { designation_id: next.id } })
+    }
+  }],
   ['2026-12-07-youtube-languages', async () => {
     // The client's notes: YouTube links follow the member's language. The six tiles so far are Telugu; Hindi gets its own.
     await db.updateMany('youtube_shortcuts', { language: { $exists: false } }, { $set: { language: 'te', title_hi: '' } })

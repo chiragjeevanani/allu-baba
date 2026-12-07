@@ -180,7 +180,7 @@ function PostCard({ post, detail, club }) {
       const confirmDelete = () => Alert.alert(t('post.delete'), t('post.deleteHint'), [cancel, { text: t('common.delete'), style: 'destructive', onPress: () => remove.mutate() }])
       Alert.alert(t('post.options'), undefined, [
         cancel,
-        { text: t('post.delete'), style: 'destructive', onPress: confirmDelete },
+        { text: t('common.delete'), style: 'destructive', onPress: confirmDelete },
         { text: t('post.edit'), onPress: () => navigate('/create', { state: { edit: post } }) },
       ])
       return

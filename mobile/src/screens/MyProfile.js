@@ -76,7 +76,7 @@ function SocialLink({ kind, url, onPress }) {
           {name}
         </Txt>
         <Txt style={s.socialHandle} color={url ? colors.accent : colors.muted} numberOfLines={1}>
-          {url ? `@${handle}` : t('me.addLink')}
+          {url ? (handle ? `@${handle}` : url.replace(/^https:\/\/(www\.)?/, '')) : t('me.addLink')}
         </Txt>
       </View>
       <Icon name={url ? 'external-link' : 'plus'} size={16} color={colors.accent} />
